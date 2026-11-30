@@ -44,12 +44,29 @@ Necesita Microsoft Edge WebView2, que ya viene en Windows 10/11 (si faltara, el 
 material insuficiente, 50 movimientos y triple repetición), ofrecer tablas, rendirse, revancha
 (con cambio de colores), chat y reconexión. La lista muestra las casillas de salida y llegada de cada jugada.
 Quienes entren a una partida ya completa como espectadores también pueden participar en el chat.
-Damas es para dos y obliga a capturar cuando hay una captura disponible. UNO usa cartas clásicas, con comodines,
+Damas es para dos y sigue las reglas de las damas españolas. UNO usa cartas clásicas, con comodines,
 reversa, saltos y cartas +2/+4; no permite acumular penalizaciones. Golpeado permite de 2 a 8 jugadores (se usan
 dos barajas cuando juegan 8), reparte 7 cartas (8 al primer jugador, que descarta para iniciar), y permite formar
 tercias/escaleras y enchufar cartas.
 Tras una vuelta completa se puede golpear al inicio del turno; si quien golpea no tiene estrictamente menos puntos
 que todos, se duplica su puntaje. Cada golpeo cierra la partida y muestra los puntajes de esa mano.
+
+**Detalles de las reglas:**
+- **Damas** (españolas): las blancas empiezan; el peón mueve y captura solo hacia adelante; la **dama es voladora**
+  (se mueve cualquier distancia en diagonal y captura de largo, cayendo en cualquier casilla libre tras la pieza). Capturar es
+  obligatorio y debes elegir la jugada que **captura más piezas** (ley de la mayoría; con empate, eliges). Las piezas
+  capturadas se retiran al terminar la jugada (hasta entonces bloquean el paso) y al coronar termina el turno. Al elegir una
+  pieza se marcan sus jugadas legales. Se puede rendirse y ofrecer tablas, y hay tablas automáticas tras 20 jugadas por bando
+  solo con damas y sin capturas. La lista de jugadas y *Girar tablero* están disponibles para todos.
+- **UNO:** se puede robar aunque haya carta jugable; tras robar solo se puede jugar la carta robada o pasar turno. Cualquier
+  jugador puede *pillar* a quien no dijo ¡UNO!. Si el mazo se agota, se puede pasar el turno. El comodín abre un selector de color.
+- **Golpeado:** las escaleras admiten As bajo (A-2-3) y As alto (Q-K-A), pero no dar la vuelta (K-A-2). Si el mazo se agota,
+  se puede descartar sin robar.
+- **UNO y Golpeado, entre rondas:** el anfitrión pulsa *Jugar otra ronda* con los mismos jugadores y se lleva la cuenta de
+  rondas ganadas (🏆). Si un jugador se va o pierde la conexión en plena partida, la partida **sigue** con los demás (sus cartas
+  vuelven al mazo); si queda uno solo, gana. Si se va el anfitrión, la partida se cierra.
+- **Control de tiempo:** en UNO y Golpeado, si se agota el tiempo del turno el juego roba y pasa (UNO) o roba y descarta
+  (Golpeado) por el jugador.
 
 **Red y desconexión:**
 - Al abrir la app, el equipo **no es accesible desde la red**: la interfaz solo escucha dentro del propio equipo.

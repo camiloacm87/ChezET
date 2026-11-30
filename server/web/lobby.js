@@ -77,7 +77,7 @@
     updateTimeOptions();
     $('backToGame').onclick = () => { location.href = '/game'; };
     $('cancelGame').onclick = async () => {
-      if (!confirm('¿Cancelar la partida actual? Se cerrará la red y se avisará a tu rival.')) return;
+      if (!await Dialog.confirm('¿Cancelar la partida actual? Se cerrará la red y se avisará a los demás jugadores.', { ok: 'Cancelar partida', cancel: 'Volver', danger: true })) return;
       await api('/api/cancel', {});
       location.reload();
     };
@@ -112,7 +112,7 @@
   async function create() {
     const name = getName($('name'), $('createMsg'));
     if (!name) return;
-    if (info.hosting && !confirm('Ya tienes una partida. Si creas otra, la actual se perderá. ¿Continuar?')) return;
+    if (info.hosting && !await Dialog.confirm('Ya tienes una partida. Si creas otra, la actual se perderá. ¿Continuar?', { ok: 'Crear otra', danger: true })) return;
     const gameType = $('gameType').value;
     try {
       const hasColor = gameType === 'chess' || gameType === 'checkers';

@@ -9,11 +9,35 @@ import (
 	"time"
 )
 
+// ---------------------------------------------------------------------------
+// Damas españolas
+//   - Tablero 8x8; blancas (jugador 0) abajo y empiezan.
+//   - El peón mueve y captura solo hacia adelante.
+//   - La dama (reina) es voladora: mueve cualquier distancia en diagonal y captura
+//     una pieza a distancia, cayendo en cualquier casilla libre detrás de ella.
+//   - Capturar es obligatorio y hay que elegir la jugada que captura MÁS piezas
+//     (ley de la mayoría; si hay empate, se elige libremente).
+//   - Las piezas capturadas se retiran al terminar la jugada: hasta entonces siguen
+//     en el tablero, bloquean el paso y no se pueden capturar dos veces.
+//   - Un peón que llega a la última fila se corona y su turno termina.
+//   - Tablas: 20 jugadas por bando solo con damas, sin capturas ni movimientos de peón.
+// ---------------------------------------------------------------------------
+
 type checkersState struct {
 	Board     []int `json:"board"`
 	Turn      int   `json:"turn"`
 	ChainFrom int   `json:"chainFrom"`
+	// ChainCaptured son las piezas capturadas en la jugada en curso (siguen en el
+	// tablero hasta que ésta termina).
+	ChainCaptured []int `json:"chainCaptured"`
+	// NoProgress cuenta las jugadas seguidas de dama sin captura ni avance de peón.
+	NoProgress  int `json:"noProgress"`
+	lastCapture bool
 }
+
+// checkersDrawPlies: tablas tras 20 jugadas por bando (40 en total) solo con damas,
+// sin captura ni movimiento de peón.
+const checkersDrawPlies = 40
 
 type checkersMove struct {
 	from     int
@@ -40,48 +64,164 @@ func newCheckersState() *checkersState {
 	return s
 }
 
-func checkersView(s *checkersState) *checkersState { return s }
+// checkersView es lo que ven los jugadores: el estado más las jugadas legales del
+// turno actual (para resaltarlas en el tablero).
+func checkersView(s *checkersState) map[string]any {
+	legal := [][2]int{}
+	for _, m := range checkerMoves(s, s.Turn, s.ChainFrom) {
+		legal = append(legal, [2]int{m.from, m.to})
+	}
+	captured := s.ChainCaptured
+	if captured == nil {
+		captured = []int{}
+	}
+	return map[string]any{
+		"board": s.Board, "turn": s.Turn, "chainFrom": s.ChainFrom,
+		"chainCaptured": captured, "noProgress": s.NoProgress, "legal": legal,
+	}
+}
 
-func checkerMoves(s *checkersState, player int, fromOnly int) []checkersMove {
-	captures := []checkersMove{}
-	steps := []checkersMove{}
-	dirs := [][2]int{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}
-	for from, piece := range s.Board {
-		if piece == 0 || (player == 0 && piece < 0) || (player == 1 && piece > 0) ||
-			(fromOnly >= 0 && from != fromOnly) {
+var checkerDirs = [4][2]int{{-1, -1}, {-1, 1}, {1, -1}, {1, 1}} // {fila, columna}
+
+func inBoard(r, c int) bool { return r >= 0 && r < 8 && c >= 0 && c < 8 }
+
+func isOwnPiece(p, player int) bool   { return (player == 0 && p > 0) || (player == 1 && p < 0) }
+func isEnemyPiece(p, player int) bool { return (player == 0 && p < 0) || (player == 1 && p > 0) }
+func crownRow(player, sq int) bool    { return (player == 0 && sq/8 == 0) || (player == 1 && sq/8 == 7) }
+
+func forwardRow(player int) int {
+	if player == 0 {
+		return -1
+	}
+	return 1
+}
+
+// captureSteps lista las capturas de un solo salto de la pieza en from. Las piezas
+// marcadas en dead ya fueron capturadas en esta jugada: bloquean y no se recapturan.
+func captureSteps(b *[64]int, dead *[64]bool, player, from int) []checkersMove {
+	piece := b[from]
+	king := abs(piece) == 2
+	var out []checkersMove
+	r, c := from/8, from%8
+	for _, d := range checkerDirs {
+		if !king && d[0] != forwardRow(player) {
+			continue // el peón solo captura hacia adelante
+		}
+		rr, cc := r+d[0], c+d[1]
+		if king {
+			for inBoard(rr, cc) && b[rr*8+cc] == 0 {
+				rr, cc = rr+d[0], cc+d[1]
+			}
+		}
+		if !inBoard(rr, cc) {
 			continue
 		}
-		row, col := from/8, from%8
-		for _, d := range dirs {
-			if abs(d[1]) == 1 && abs(piece) != 2 &&
-				((player == 0 && d[1] > 0) || (player == 1 && d[1] < 0)) {
+		enemy := rr*8 + cc
+		if !isEnemyPiece(b[enemy], player) || dead[enemy] {
+			continue
+		}
+		lr, lc := rr+d[0], cc+d[1]
+		for inBoard(lr, lc) && b[lr*8+lc] == 0 {
+			out = append(out, checkersMove{from: from, to: lr*8 + lc, captured: enemy})
+			if !king {
+				break
+			}
+			lr, lc = lr+d[0], lc+d[1]
+		}
+	}
+	return out
+}
+
+// chainDepth devuelve cuántas capturas más puede encadenar la pieza en pos.
+func chainDepth(b *[64]int, dead *[64]bool, player, pos int) int {
+	best := 0
+	for _, m := range captureSteps(b, dead, player, pos) {
+		piece := b[pos]
+		n := 1
+		if !(abs(piece) == 1 && crownRow(player, m.to)) { // al coronar termina la jugada
+			b[pos], b[m.to], dead[m.captured] = 0, piece, true
+			n += chainDepth(b, dead, player, m.to)
+			dead[m.captured], b[m.to], b[pos] = false, 0, piece
+		}
+		if n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+// plainMoves lista los movimientos sin captura.
+func plainMoves(b *[64]int, player int) []checkersMove {
+	var out []checkersMove
+	for from, piece := range b {
+		if !isOwnPiece(piece, player) {
+			continue
+		}
+		king := abs(piece) == 2
+		r, c := from/8, from%8
+		for _, d := range checkerDirs {
+			if !king && d[0] != forwardRow(player) {
 				continue
 			}
-			nr, nc := row+d[1], col+d[0]
-			if nr < 0 || nr > 7 || nc < 0 || nc > 7 {
-				continue
-			}
-			to := nr*8 + nc
-			if s.Board[to] == 0 {
-				steps = append(steps, checkersMove{from: from, to: to, captured: -1})
-				continue
-			}
-			if (player == 0 && s.Board[to] > 0) || (player == 1 && s.Board[to] < 0) {
-				continue
-			}
-			jr, jc := row+2*d[1], col+2*d[0]
-			if jr >= 0 && jr < 8 && jc >= 0 && jc < 8 && s.Board[jr*8+jc] == 0 {
-				captures = append(captures, checkersMove{from: from, to: jr*8 + jc, captured: to})
+			rr, cc := r+d[0], c+d[1]
+			for inBoard(rr, cc) && b[rr*8+cc] == 0 {
+				out = append(out, checkersMove{from: from, to: rr*8 + cc, captured: -1})
+				if !king {
+					break
+				}
+				rr, cc = rr+d[0], cc+d[1]
 			}
 		}
 	}
-	if len(captures) > 0 {
-		return captures
+	return out
+}
+
+// checkerMoves devuelve las jugadas (saltos) legales del jugador. Si hay capturas
+// posibles solo se permiten las que llevan a capturar el máximo de piezas. Con
+// fromOnly >= 0 se continúa una captura múltiple con esa pieza.
+func checkerMoves(s *checkersState, player, fromOnly int) []checkersMove {
+	var b [64]int
+	copy(b[:], s.Board)
+	var dead [64]bool
+	for _, i := range s.ChainCaptured {
+		dead[i] = true
+	}
+	type scored struct {
+		m checkersMove
+		n int
+	}
+	var caps []scored
+	best := 0
+	for from := range b {
+		if !isOwnPiece(b[from], player) || (fromOnly >= 0 && from != fromOnly) {
+			continue
+		}
+		for _, m := range captureSteps(&b, &dead, player, from) {
+			n := 1
+			if piece := b[from]; !(abs(piece) == 1 && crownRow(player, m.to)) {
+				b[from], b[m.to], dead[m.captured] = 0, piece, true
+				n += chainDepth(&b, &dead, player, m.to)
+				dead[m.captured], b[m.to], b[from] = false, 0, piece
+			}
+			caps = append(caps, scored{m, n})
+			if n > best {
+				best = n
+			}
+		}
+	}
+	if best > 0 {
+		out := make([]checkersMove, 0, len(caps))
+		for _, c := range caps {
+			if c.n == best {
+				out = append(out, c.m)
+			}
+		}
+		return out
 	}
 	if fromOnly >= 0 {
 		return nil
 	}
-	return steps
+	return plainMoves(&b, player)
 }
 
 func makeCheckersMove(g *Game, player, from, to int) error {
@@ -92,38 +232,57 @@ func makeCheckersMove(g *Game, player, from, to int) error {
 	if from < 0 || from >= 64 || to < 0 || to >= 64 {
 		return errors.New("movimiento inválido")
 	}
-	moves := checkerMoves(s, player, s.ChainFrom)
-	found := checkersMove{captured: -1}
-	for _, m := range moves {
+	found := checkersMove{from: -1, captured: -1}
+	for _, m := range checkerMoves(s, player, s.ChainFrom) {
 		if m.from == from && m.to == to {
 			found = m
 			break
 		}
 	}
-	if found.from != from || found.to != to {
-		return errors.New("movimiento ilegal; las capturas son obligatorias")
+	if found.from != from {
+		return errors.New("movimiento ilegal; capturar es obligatorio y debes capturar el mayor número de piezas posible")
 	}
 	piece := s.Board[from]
+	wasMan := abs(piece) == 1
 	s.Board[from], s.Board[to] = 0, piece
+	s.lastCapture = found.captured >= 0
 	if found.captured >= 0 {
-		s.Board[found.captured] = 0
+		s.NoProgress = 0
+		s.ChainCaptured = append(s.ChainCaptured, found.captured)
+		// ¿Debe seguir capturando? (al coronar termina el turno)
+		if !(wasMan && crownRow(player, to)) {
+			var b [64]int
+			copy(b[:], s.Board)
+			var dead [64]bool
+			for _, i := range s.ChainCaptured {
+				dead[i] = true
+			}
+			if len(captureSteps(&b, &dead, player, to)) > 0 {
+				s.ChainFrom = to
+				return nil
+			}
+		}
+	} else if wasMan {
+		s.NoProgress = 0
+	} else {
+		s.NoProgress++
 	}
-	if (player == 0 && to/8 == 0) || (player == 1 && to/8 == 7) {
+	// Fin de la jugada: se retiran las piezas capturadas y se corona.
+	for _, i := range s.ChainCaptured {
+		s.Board[i] = 0
+	}
+	s.ChainCaptured, s.ChainFrom = nil, -1
+	if wasMan && crownRow(player, to) {
 		if piece > 0 {
 			s.Board[to] = 2
 		} else {
 			s.Board[to] = -2
 		}
 	}
-	if found.captured >= 0 && len(checkersCapturesFrom(s, player, to)) > 0 {
-		s.ChainFrom = to
-		return nil
-	}
-	s.ChainFrom = -1
 	s.Turn = 1 - player
 	hasPiece := false
 	for _, p := range s.Board {
-		if (s.Turn == 0 && p > 0) || (s.Turn == 1 && p < 0) {
+		if isOwnPiece(p, s.Turn) {
 			hasPiece = true
 			break
 		}
@@ -131,6 +290,9 @@ func makeCheckersMove(g *Game, player, from, to int) error {
 	if !hasPiece || len(checkerMoves(s, s.Turn, -1)) == 0 {
 		g.Result = fmt.Sprintf("winner:%d", player)
 		g.Reason = "Victoria en Damas"
+	} else if s.NoProgress >= checkersDrawPlies {
+		g.Result = "1/2-1/2"
+		g.Reason = "Tablas: 20 jugadas por bando solo con damas, sin capturas"
 	}
 	return nil
 }
@@ -140,9 +302,9 @@ func checkerSquare(i int) string { return fmt.Sprintf("%c%d", 'a'+i%8, 8-i/8) }
 
 // recordCheckersMove anota la jugada en g.Moves. Una captura múltiple del mismo
 // jugador se agrega a la misma anotación (c3xe5xg7).
-func recordCheckersMove(g *Game, from, to int, continuesChain bool) {
+func recordCheckersMove(g *Game, from, to int, capture, continuesChain bool) {
 	sep := "-"
-	if abs(to/8-from/8) == 2 {
+	if capture {
 		sep = "x"
 	}
 	if continuesChain && len(g.Moves) > 0 {
@@ -150,17 +312,6 @@ func recordCheckersMove(g *Game, from, to int, continuesChain bool) {
 		return
 	}
 	g.Moves = append(g.Moves, checkerSquare(from)+sep+checkerSquare(to))
-}
-
-func checkersCapturesFrom(s *checkersState, player, from int) []checkersMove {
-	moves := checkerMoves(s, player, from)
-	out := make([]checkersMove, 0, len(moves))
-	for _, m := range moves {
-		if m.captured >= 0 {
-			out = append(out, m)
-		}
-	}
-	return out
 }
 
 func abs(n int) int {
@@ -195,7 +346,11 @@ type cardGameState struct {
 	HitAllowed bool
 	UnoOwed    int
 	Scores     []int
+	LastDrawn  int // UNO: carta robada en este turno (la única que se puede jugar tras robar)
 }
+
+// deckEmpty indica que ya no hay cartas que robar (ni descarte que barajar).
+func deckEmpty(s *cardGameState) bool { return len(s.Deck) == 0 && len(s.Discard) <= 1 }
 
 func cardDeck(uno bool) []card {
 	out := []card{}
@@ -308,7 +463,7 @@ func cardGameView(s *cardGameState, player int) map[string]any {
 		"kind": s.Kind, "turn": s.Turn, "direction": s.Direction, "counts": counts,
 		"discard": s.Discard, "drawn": s.Drawn, "opening": s.Opening,
 		"turnCount": s.TurnCount, "hitAllowed": s.HitAllowed, "melds": s.Melds,
-		"scores": s.Scores, "unoOwed": s.UnoOwed,
+		"scores": s.Scores, "unoOwed": s.UnoOwed, "deckEmpty": deckEmpty(s), "lastDrawn": s.LastDrawn,
 	}
 	if player >= 0 && player < len(s.Hands) {
 		view["hand"] = s.Hands[player]
@@ -320,6 +475,9 @@ func cardGameView(s *cardGameState, player int) map[string]any {
 
 func makeCardAction(g *Game, player int, action string, cardID int, color string, ids []int, meldIndex int, callUno bool) error {
 	s := g.Cards
+	if s != nil && s.Kind == "uno" && action == "catch" {
+		return catchUno(s, player) // cualquiera puede pillar, no solo quien tiene el turno
+	}
 	if s == nil || player != s.Turn {
 		return errors.New("no es tu turno")
 	}
@@ -331,41 +489,42 @@ func makeCardAction(g *Game, player int, action string, cardID int, color string
 
 func makeUnoAction(g *Game, s *cardGameState, player int, action string, cardID int, color string, callUno bool) error {
 	hand := s.Hands[player]
-	if s.UnoOwed >= 0 && action == "catch" && s.UnoOwed != player {
-		for i := 0; i < 2; i++ {
-			c := s.takeDeckCard()
-			if c.ID >= 0 {
-				s.Hands[s.UnoOwed] = append(s.Hands[s.UnoOwed], c)
-			}
-		}
-		s.UnoOwed = -1
-		return nil
-	}
 	switch action {
 	case "draw":
 		if s.Drawn {
 			return errors.New("ya robaste en este turno")
 		}
-		top := s.Discard[len(s.Discard)-1]
-		if handHasPlayable(hand, top) {
-			return errors.New("tienes una carta que puedes jugar")
-		}
 		c := s.takeDeckCard()
 		if c.ID < 0 {
-			return errors.New("no quedan cartas para robar")
+			return errors.New("no quedan cartas para robar: pasa el turno")
 		}
 		if s.UnoOwed >= 0 && player != s.UnoOwed {
 			s.UnoOwed = -1
 		}
 		s.Hands[player] = append(hand, c)
 		s.Drawn = true
+		s.LastDrawn = c.ID
 		if !unoPlayable(c, s.Discard[len(s.Discard)-1]) {
 			advanceCardTurn(s)
+		}
+	case "pass":
+		if !s.Drawn && !deckEmpty(s) {
+			return errors.New("solo puedes pasar después de robar")
+		}
+		if s.UnoOwed >= 0 && player != s.UnoOwed {
+			s.UnoOwed = -1
+		}
+		advanceCardTurn(s)
+		if s.UnoOwed >= 0 && s.Turn == s.UnoOwed {
+			s.UnoOwed = -1
 		}
 	case "play":
 		idx := findCard(hand, cardID)
 		if idx < 0 {
 			return errors.New("esa carta no está en tu mano")
+		}
+		if s.Drawn && cardID != s.LastDrawn {
+			return errors.New("tras robar solo puedes jugar la carta robada o pasar")
 		}
 		c := hand[idx]
 		top := s.Discard[len(s.Discard)-1]
@@ -430,13 +589,14 @@ func makeUnoAction(g *Game, s *cardGameState, player int, action string, cardID 
 	return nil
 }
 
-func handHasPlayable(hand []card, top card) bool {
-	for _, c := range hand {
-		if unoPlayable(c, top) {
-			return true
-		}
+// catchUno castiga con 2 cartas a quien no dijo UNO. Puede hacerlo cualquier otro jugador.
+func catchUno(s *cardGameState, player int) error {
+	if player < 0 || player >= len(s.Hands) || s.UnoOwed < 0 || s.UnoOwed == player {
+		return errors.New("nadie a quien pillar")
 	}
-	return false
+	drawCards(s, s.UnoOwed, 2)
+	s.UnoOwed = -1
+	return nil
 }
 
 func unoPlayable(c, top card) bool {
@@ -467,7 +627,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 			advanceGolpeadoTurn(s)
 			return nil
 		}
-		if !s.Drawn {
+		if !s.Drawn && !deckEmpty(s) {
 			return errors.New("roba una carta antes de descartar")
 		}
 		idx := findCard(s.Hands[player], cardID)
@@ -478,7 +638,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 		s.Hands[player] = removeCard(s.Hands[player], idx)
 		advanceGolpeadoTurn(s)
 	case "meld":
-		if !s.Drawn || len(ids) < 3 {
+		if (!s.Drawn && !deckEmpty(s)) || len(ids) < 3 {
 			return errors.New("roba primero y selecciona al menos tres cartas")
 		}
 		cards, rest, ok := selectCards(s.Hands[player], ids)
@@ -491,7 +651,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 		s.Hands[player] = rest
 		s.Melds = append(s.Melds, meld{Owner: player, Cards: cards})
 	case "attach":
-		if !s.Drawn || meldIndex < 0 || meldIndex >= len(s.Melds) || len(ids) == 0 {
+		if (!s.Drawn && !deckEmpty(s)) || meldIndex < 0 || meldIndex >= len(s.Melds) || len(ids) == 0 {
 			return errors.New("selecciona una combinación y cartas para enchufar")
 		}
 		cards, rest, ok := selectCards(s.Hands[player], ids)
@@ -654,20 +814,88 @@ func validMeld(cards []card) bool {
 		}
 	}
 	ranks := make([]int, len(cards))
+	hasAce := false
 	for i, c := range cards {
 		n, ok := golpeadoRank(c.Rank)
 		if !ok {
 			return false
 		}
 		ranks[i] = n
+		hasAce = hasAce || n == 1
 	}
-	sort.Ints(ranks)
-	for i := 1; i < len(ranks); i++ {
-		if ranks[i] != ranks[i-1]+1 {
+	if consecutive(ranks) {
+		return true // As bajo: A-2-3…
+	}
+	if hasAce { // As alto: …Q-K-A
+		for i, n := range ranks {
+			if n == 1 {
+				ranks[i] = 14
+			}
+		}
+		return consecutive(ranks)
+	}
+	return false
+}
+
+func consecutive(ranks []int) bool {
+	sorted := append([]int(nil), ranks...)
+	sort.Ints(sorted)
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i] != sorted[i-1]+1 {
 			return false
 		}
 	}
 	return true
+}
+
+// removeCardPlayer saca a un jugador de UNO/Golpeado en plena partida: sus cartas
+// vuelven al fondo del mazo y el turno pasa a quien corresponda.
+func removeCardPlayer(g *Game, idx int) {
+	if idx < 0 || idx >= len(g.ExtraPlayers) {
+		return
+	}
+	g.ExtraPlayers = append(g.ExtraPlayers[:idx], g.ExtraPlayers[idx+1:]...)
+	if idx < len(g.Wins) {
+		g.Wins = append(g.Wins[:idx], g.Wins[idx+1:]...)
+	}
+	s := g.Cards
+	if s == nil || idx >= len(s.Hands) {
+		return
+	}
+	s.Deck = append(s.Deck, s.Hands[idx]...)
+	s.Hands = append(s.Hands[:idx], s.Hands[idx+1:]...)
+	if idx < len(s.Scores) {
+		s.Scores = append(s.Scores[:idx], s.Scores[idx+1:]...)
+	}
+	for i := range s.Melds {
+		switch {
+		case s.Melds[i].Owner == idx:
+			s.Melds[i].Owner = -1 // combinación de quien salió
+		case s.Melds[i].Owner > idx:
+			s.Melds[i].Owner--
+		}
+	}
+	switch {
+	case s.UnoOwed == idx:
+		s.UnoOwed = -1
+	case s.UnoOwed > idx:
+		s.UnoOwed--
+	}
+	n := len(s.Hands)
+	if n == 0 {
+		return
+	}
+	switch {
+	case s.Turn == idx: // el turno pasa al siguiente en el sentido de juego
+		s.Drawn = false
+		if s.Direction < 0 {
+			s.Turn = (idx - 1 + n) % n
+		} else {
+			s.Turn = idx % n
+		}
+	case idx < s.Turn:
+		s.Turn--
+	}
 }
 
 func golpeadoRank(rank string) (int, bool) {

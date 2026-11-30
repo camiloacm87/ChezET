@@ -376,3 +376,25 @@ input:focus, select:focus { border-color: var(--accent); }
 .game-tile.selected .ico { color: var(--accent); }
 .turn-timer { display: block; }
 .turn-timer.low { color: #f0b36a; font-weight: 700; }
+
+/* Diálogos propios (dialogs.js) */
+.dialog-overlay { z-index: 200; }
+.dialog-text { margin: 0 0 16px; font-size: 16px; line-height: 1.4; }
+.dialog-input { width: 100%; box-sizing: border-box; margin-bottom: 14px; }
+.dialog-buttons, .dialog-choices { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.dialog-choices { margin-bottom: 12px; }
+.dialog-choices .swatch {
+  min-width: 90px; padding: 14px 10px; color: #fff; font-weight: 700; border: 2px solid transparent;
+}
+.dialog-choices .swatch.red { background: #d9453a; }
+.dialog-choices .swatch.yellow { background: #e0b81f; color: #222; }
+.dialog-choices .swatch.green { background: #3f9d4b; }
+.dialog-choices .swatch.blue { background: #3a6fd9; }
+.dialog-choices .swatch:hover:not(:disabled) { border-color: #fff; filter: brightness(1.1); }
+
+/* Damas: jugadas legales y piezas capturadas a mitad de jugada */
+.checker-square.hint::before {
+  content: ""; position: absolute; width: 28%; height: 28%; border-radius: 50%;
+  background: rgba(255,224,90,.85); pointer-events: none; z-index: 1;
+}
+.checker-piece.captured { opacity: .3; }

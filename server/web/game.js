@@ -92,7 +92,7 @@
     } else {
       const params = new URLSearchParams(location.search);
       let name = params.get('name') || pref.get('chezzred.name') || '';
-      if (!name) name = (prompt('Tu nombre:') || '').trim() || 'Invitado';
+      if (!name) name = ((await Dialog.prompt('Tu nombre:')) || '').trim() || 'Invitado';
       pref.set('chezzred.name', name);
       if (info.seatsFree > 0) {
         try {
@@ -157,7 +157,7 @@
   }
 
   async function leave() {
-    if (!confirm('¿Salir de la partida? Se avisará a tu rival y la partida terminará.')) return;
+    if (!await Dialog.confirm('¿Salir de la partida? Se avisará a tu rival y la partida terminará.', { ok: 'Salir', danger: true })) return;
     ended = true;
     if (es) es.close();
     try { await api('/api/action', { token, type: 'leave' }); } catch {}
@@ -403,8 +403,8 @@
           box.append(btn(view.drawOffer === me ? 'Tablas ofrecidas' : 'Ofrecer tablas', 'secondary',
             () => act('draw-offer'), view.drawOffer === me || view.moves.length < 2));
         }
-        box.append(btn('Rendirse', 'danger', () => {
-          if (confirm('¿Seguro que quieres rendirte?')) act('resign');
+        box.append(btn('Rendirse', 'danger', async () => {
+          if (await Dialog.confirm('¿Seguro que quieres rendirte?', { ok: 'Rendirme', danger: true })) act('resign');
         }));
       } else {
         const mine = view.rematch[me], theirs = view.rematch[1 - me];

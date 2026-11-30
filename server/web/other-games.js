@@ -44,7 +44,7 @@
     else {
       const params = new URLSearchParams(location.search);
       let name = params.get('name') || pref.get('chezzred.name') || '';
-      if (!name) name = (prompt('Tu nombre:') || '').trim() || 'Invitado';
+      if (!name) name = ((await Dialog.prompt('Tu nombre:')) || '').trim() || 'Invitado';
       pref.set('chezzred.name', name);
       if (info.seatsFree > 0) {
         try {
@@ -157,8 +157,10 @@
     players.forEach((player, index) => {
       const item = document.createElement('div');
       item.className = 'card-player' + (started && view.cards.turn === index && !view.result ? ' active' : '');
+      const wins = (view.wins || [])[index] || 0;
       item.textContent = `${player.name || `Jugador ${index + 1}`}${index === view.you ? ' (tú)' : ''}` +
-        (started ? ` · ${view.cards.counts[index] || 0} cartas` : '');
+        (started ? ` · ${view.cards.counts[index] || 0} cartas` : '') +
+        (started && wins ? ` · 🏆 ${wins}` : '');
       list.appendChild(item);
     });
     board.appendChild(list);
@@ -220,6 +222,12 @@
     const cells = view.checkers.board;
     const flip = checkersFlipped();
     const lastSquares = lastCheckersSquares();
+    const myTurn = view.started && !view.result && view.you >= 0 && view.you === view.checkers.turn;
+    // En una captura múltiple, la pieza que está capturando queda seleccionada.
+    if (myTurn && view.checkers.chainFrom >= 0) selected = view.checkers.chainFrom;
+    const hints = new Set(myTurn && selected >= 0
+      ? (view.checkers.legal || []).filter(move => move[0] === selected).map(move => move[1]) : []);
+    const dead = new Set(view.checkers.chainCaptured || []);
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const row = flip ? 7 - r : r;
@@ -232,11 +240,13 @@
         const piece = cells[index];
         if (piece) {
           const man = document.createElement('span');
-          man.className = 'checker-piece ' + (piece > 0 ? 'white' : 'black') + (Math.abs(piece) === 2 ? ' king' : '');
+          man.className = 'checker-piece ' + (piece > 0 ? 'white' : 'black') + (Math.abs(piece) === 2 ? ' king' : '') +
+            (dead.has(index) ? ' captured' : '');
           man.textContent = Math.abs(piece) === 2 ? '♛' : '';
           cell.appendChild(man);
         }
         if (selected === index) cell.classList.add('selected');
+        if (hints.has(index)) cell.classList.add('hint');
         if (lastSquares.has(index)) cell.classList.add('last');
         board.appendChild(cell);
       }
@@ -249,20 +259,22 @@
     const square = event.target.closest('[data-square]');
     if (!square) return;
     const to = Number(square.dataset.square);
-    if (selected < 0) {
-      const piece = view.checkers.board[to];
-      if (piece && ((view.you === 0 && piece > 0) || (view.you === 1 && piece < 0))) {
-        selected = to;
-        renderCheckers();
-      }
-      return;
-    }
+    const legal = view.checkers.legal || [];
     const piece = view.checkers.board[to];
     if (piece && ((view.you === 0 && piece > 0) || (view.you === 1 && piece < 0))) {
+      if (view.checkers.chainFrom >= 0 && to !== view.checkers.chainFrom) {
+        toast('Debes seguir capturando con la pieza marcada.');
+        return;
+      }
+      if (!legal.some(move => move[0] === to)) {
+        toast('Esa pieza no puede moverse ahora: capturar es obligatorio y hay que capturar el mayor número de piezas.');
+        return;
+      }
       selected = to;
       renderCheckers();
       return;
     }
+    if (selected < 0) return;
     const from = selected;
     selected = -1;
     renderCheckers();
@@ -296,10 +308,7 @@
       draw.type = 'button';
       draw.className = 'draw-pile';
       draw.textContent = 'Robar';
-      const playable = (cards.hand || []).some(card => {
-        return card.rank === 'wild' || card.rank === 'wild4' || card.color === top.color || card.rank === top.rank;
-      });
-      draw.disabled = !allPlayersJoined() || view.you !== cards.turn || !!view.result || playable;
+      draw.disabled = !allPlayersJoined() || view.you !== cards.turn || !!view.result || cards.drawn || cards.deckEmpty;
       draw.onclick = () => sendAction('draw');
       piles.appendChild(draw);
     } else {
@@ -309,7 +318,8 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'meld-group' + (selectedMeld === index ? ' selected' : '');
-        button.textContent = `${view.players[meld.owner].name}: ${meld.cards.map(cardLabel).join(' · ')}`;
+        const owner = meld.owner >= 0 && view.players[meld.owner] ? view.players[meld.owner].name : 'Jugador que salió';
+        button.textContent = `${owner}: ${meld.cards.map(cardLabel).join(' · ')}`;
         button.onclick = () => { selectedMeld = index; renderCards(); };
         melds.appendChild(button);
       });
@@ -321,7 +331,8 @@
       button.type = 'button';
       button.className = 'playing-card ' + cardColor(card) + (selectedCards.has(card.id) ? ' selected' : '');
       button.textContent = cardLabel(card);
-      button.disabled = view.you !== cards.turn || !!view.result;
+      button.disabled = view.you !== cards.turn || !!view.result ||
+        (cards.kind === 'uno' && cards.drawn && card.id !== cards.lastDrawn);
       button.onclick = () => {
         if (cards.kind === 'uno') playUnoCard(card);
         else {
@@ -333,13 +344,16 @@
     });
   }
 
-  function playUnoCard(card) {
+  async function playUnoCard(card) {
     let color = card.color;
     if (card.rank === 'wild' || card.rank === 'wild4') {
-      const answer = prompt('Elige color: rojo, amarillo, verde o azul', 'rojo');
-      if (!answer) return;
-      const aliases = { rojo: 'red', amarillo: 'yellow', verde: 'green', azul: 'blue' };
-      color = aliases[answer.trim().toLowerCase()] || answer.trim().toLowerCase();
+      color = await Dialog.choose('Elige el color', [
+        { label: 'Rojo', value: 'red', className: 'swatch red' },
+        { label: 'Amarillo', value: 'yellow', className: 'swatch yellow' },
+        { label: 'Verde', value: 'green', className: 'swatch green' },
+        { label: 'Azul', value: 'blue', className: 'swatch blue' },
+      ]);
+      if (!color) return;
     }
     const uno = unoDeclared;
     unoDeclared = false;
@@ -383,6 +397,9 @@
     else message = `Turno de ${current ? current.name : 'otro jugador'}`;
     if (cards && cards.kind === 'golpeado' && cards.hitAllowed && view.you === cards.turn && !over) {
       message += ' · Puedes golpear antes de robar.';
+    }
+    if (!over && view.gameType === 'checkers' && view.drawOffer >= 0 && view.you >= 0) {
+      message += view.drawOffer === view.you ? ' · Ofreciste tablas.' : ' · Tu rival ofrece tablas.';
     }
     const status = $('status');
     status.textContent = '';
@@ -458,10 +475,15 @@
     if (!view.result && myTurn && cards && cards.kind === 'golpeado') {
       if (cards.opening && view.you === 0) {
         addButton(box, 'Descartar para empezar', '', () => discardSelected());
-      } else if (!cards.drawn) {
-        addButton(box, 'Robar carta', '', () => sendAction('draw'));
-        if (cards.hitAllowed) addButton(box, '¡Golpeo!', 'danger', () => sendAction('hit'));
       } else {
+        const mustDraw = !cards.drawn && !cards.deckEmpty;
+        if (mustDraw) addButton(box, 'Robar carta', '', () => sendAction('draw'));
+        if (!cards.drawn && cards.hitAllowed) addButton(box, '¡Golpeo!', 'danger', () => sendAction('hit'));
+        if (!mustDraw && cards.deckEmpty && !cards.drawn) {
+          addButton(box, 'Sin cartas para robar', 'secondary', () => {}, true);
+        }
+      }
+      if (!cards.opening && (cards.drawn || cards.deckEmpty)) {
         addButton(box, 'Bajar combinación', '', () => sendAction('meld', { cards: [...selectedCards] }));
         addButton(box, 'Enchufar a combinación', 'secondary', () => sendAction('attach', {
           cards: [...selectedCards], meldIndex: selectedMeld,
@@ -469,18 +491,41 @@
         addButton(box, 'Descartar seleccionada', 'secondary', () => discardSelected());
       }
     }
-    if (!view.result && cards && cards.kind === 'uno' && cards.unoOwed >= 0 &&
-        cards.unoOwed !== view.you && myTurn) {
+    if (!view.result && cards && cards.kind === 'uno' && myTurn && (cards.drawn || cards.deckEmpty)) {
+      addButton(box, 'Pasar turno', 'secondary', () => sendAction('pass'));
+    }
+    if (!view.result && view.started && view.you >= 0 && cards && cards.kind === 'uno' &&
+        cards.unoOwed >= 0 && cards.unoOwed !== view.you) {
       addButton(box, '¡Pillar UNO! (roba 2)', 'danger', () => sendAction('catch'));
     }
     if (!view.result && cards && cards.kind === 'uno' && myTurn && (cards.hand || []).length === 2) {
       addButton(box, unoDeclared ? '¡UNO! (dicho)' : 'Decir ¡UNO!', unoDeclared ? 'secondary' : '',
         () => { unoDeclared = !unoDeclared; renderActions(); });
     }
-    if (view.result && view.gameType === 'checkers' && view.you >= 0) {
-      const mine = view.rematch[view.you], theirs = view.rematch[1 - view.you];
-      addButton(box, mine ? 'Esperando al rival…' : theirs ? 'Aceptar revancha' : 'Revancha',
-        '', () => api('/api/action', { token, type: 'rematch' }).catch(error => toast(error.message)), mine);
+    if (view.gameType === 'checkers' && view.you >= 0) {
+      if (!view.result && view.started) {
+        if (view.drawOffer >= 0 && view.drawOffer !== view.you) {
+          addButton(box, 'Aceptar tablas', '', () => act('draw-accept'));
+          addButton(box, 'Rechazar tablas', 'secondary', () => act('draw-decline'));
+        } else {
+          addButton(box, view.drawOffer === view.you ? 'Tablas ofrecidas' : 'Ofrecer tablas', 'secondary',
+            () => act('draw-offer'), view.drawOffer === view.you || (view.moves || []).length < 2);
+        }
+        addButton(box, 'Rendirse', 'danger', async () => {
+          if (await Dialog.confirm('¿Seguro que quieres rendirte?', { ok: 'Rendirme', danger: true })) act('resign');
+        });
+      } else if (view.result) {
+        const mine = view.rematch[view.you], theirs = view.rematch[1 - view.you];
+        addButton(box, mine ? 'Esperando al rival…' : theirs ? 'Aceptar revancha' : 'Revancha',
+          '', () => act('rematch'), mine);
+      }
+    }
+    if (view.result && view.gameType !== 'checkers' && view.you >= 0) {
+      if (view.you === 0) {
+        addButton(box, 'Jugar otra ronda', '', () => act('rematch'), view.players.length < 2);
+      } else {
+        box.insertAdjacentHTML('beforeend', '<small>Esperando a que el anfitrión inicie otra ronda…</small>');
+      }
     }
     if (view.gameType === 'checkers') {
       addButton(box, 'Girar tablero', 'secondary', () => { userFlip = !userFlip; render(); });
@@ -489,6 +534,10 @@
     if (view.you >= 0 && !view.result && (view.gameType === 'checkers' ? false : !view.started)) {
       box.insertAdjacentHTML('beforeend', '<small>Los demás jugadores se unen con la misma dirección de red.</small>');
     }
+  }
+
+  function act(type) {
+    return api('/api/action', { token, type }).catch(error => toast(error.message));
   }
 
   function allPlayersJoined() {
@@ -572,7 +621,13 @@
   }
 
   async function leave() {
-    if (!confirm('¿Salir de la partida? Se avisará a los demás jugadores.')) return;
+    const cardGame = view && view.gameType !== 'checkers';
+    const message = cardGame && view.started && view.you === 0
+      ? 'Eres el anfitrión: si sales, la partida se cierra para todos. ¿Salir?'
+      : cardGame && view.started && view.you > 0
+        ? 'Saldrás de la partida; los demás jugadores seguirán jugando. ¿Salir?'
+        : '¿Salir de la partida? Se avisará a los demás jugadores.';
+    if (!await Dialog.confirm(message, { ok: 'Salir', danger: true })) return;
     try { await api('/api/action', { token, type: 'leave' }); } catch (error) { toast(error.message); return; }
     const back = info.isLocal ? '/' : store.get('chezzred.back');
     if (back) location.href = back;

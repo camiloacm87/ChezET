@@ -65,6 +65,7 @@ type Game struct {
 	GameType     string
 	PlayerLimit  int
 	Started      bool       // UNO/Golpeado: el anfitrión ya inició la partida
+	Wins         []int      // UNO/Golpeado: rondas ganadas por cada jugador
 	Players      [2]*Player // 0 = blancas, 1 = negras
 	ExtraPlayers []*Player
 	Spectators   map[string]string
@@ -453,6 +454,7 @@ func (s *Server) viewJSON(token string) []byte {
 		"you":         s.seatOf(token),
 		"players":     players,
 		"started":     playersReady(g),
+		"wins":        g.Wins,
 		"maxPlayers":  g.PlayerLimit,
 		"moves":       moves,
 		"result":      g.Result,
@@ -838,6 +840,44 @@ func (s *Server) removeWaitingPlayer(token string) {
 	}
 }
 
+// recordCardWin suma una ronda ganada cuando la ronda acaba de terminar con ganador.
+func recordCardWin(g *Game) {
+	if !isCardGame(g) || !strings.HasPrefix(g.Result, "winner:") {
+		return
+	}
+	var w int
+	if _, err := fmt.Sscanf(g.Result, "winner:%d", &w); err == nil && w >= 0 && w < len(g.Wins) {
+		g.Wins[w]++
+	}
+}
+
+// dropCardPlayerLocked saca de una partida iniciada de UNO/Golpeado a quien la abandona
+// o pierde la conexión: la partida sigue con los demás (si queda uno solo, gana).
+// Con s.mu tomado.
+func (s *Server) dropCardPlayerLocked(token, why string) {
+	g := s.game
+	idx := s.seatOf(token)
+	if g == nil || idx < 0 || !isCardGame(g) {
+		return
+	}
+	name := g.ExtraPlayers[idx].Name
+	wasTurn := g.Cards != nil && g.Cards.Turn == idx
+	removeCardPlayer(g, idx)
+	g.Chat = append(g.Chat, ChatMsg{From: "Sistema", Color: -1, Text: name + " " + why, T: time.Now().Unix()})
+	if len(g.Chat) > maxChat {
+		g.Chat = g.Chat[len(g.Chat)-maxChat:]
+	}
+	log.Printf("%q %s", name, why)
+	if g.Result == "" && len(g.ExtraPlayers) < 2 {
+		g.Result, g.Reason = "winner:0", "Los demás jugadores salieron de la partida"
+		recordCardWin(g)
+		s.stopClockLocked(g)
+	} else if g.Result == "" && wasTurn {
+		s.startClockLocked(g)
+	}
+	s.notify()
+}
+
 // guestGrace es cuánto se espera a que el invitado vuelva a conectarse (p. ej.
 // al recargar la página) antes de dar la partida por abandonada.
 var guestGrace = 10 * time.Second
@@ -852,9 +892,13 @@ func (s *Server) watchGuest(p *Player) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if p.Online == 0 && s.seatOf(p.Token) >= 0 {
-			if s.game != nil && isCardGame(s.game) && !s.game.Started {
-				s.removeWaitingPlayer(p.Token) // en la sala de espera solo se quita su lugar
-				s.notify()
+			if s.game != nil && isCardGame(s.game) {
+				if s.game.Started {
+					s.dropCardPlayerLocked(p.Token, "perdió la conexión")
+				} else {
+					s.removeWaitingPlayer(p.Token) // en la sala de espera solo se quita su lugar
+					s.notify()
+				}
 				return
 			}
 			reason := "Tu rival cerró el juego o perdió la conexión"
@@ -923,8 +967,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		} else if isCardGame(g) && !g.Started {
 			s.removeWaitingPlayer(req.Token)
 			s.notify()
-		} else if g.ExtraPlayers != nil {
-			s.endGame("Un jugador salió de la partida")
+		} else if isCardGame(g) {
+			s.dropCardPlayerLocked(req.Token, "salió de la partida") // la partida sigue sin esa persona
 		} else {
 			s.endGame("Tu rival salió de la partida")
 		}
@@ -946,7 +990,10 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, err.Error())
 				return
 			}
-			recordCheckersMove(g, req.From, req.To, continuesChain)
+			recordCheckersMove(g, req.From, req.To, g.Checkers.lastCapture, continuesChain)
+			if g.DrawOffer == other {
+				g.DrawOffer = -1 // jugar rechaza la oferta de tablas del rival
+			}
 			if g.Checkers.Turn != turnBefore || g.Result != "" { // una captura múltiple no cambia el reloj
 				if !g.TurnStarted.IsZero() {
 					available := g.TimeLimit
@@ -1009,6 +1056,15 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "no se puede abandonar ahora")
 			return
 		}
+		if isCardGame(g) {
+			if req.Token == s.hostToken {
+				s.endGame("El anfitrión cerró la partida")
+			} else {
+				s.dropCardPlayerLocked(req.Token, "abandonó la partida")
+			}
+			writeJSON(w, 200, map[string]any{"ok": true})
+			return
+		}
 		if g.GameType == "chess" {
 			g.Result = map[int]string{0: "0-1", 1: "1-0"}[me]
 		} else {
@@ -1034,6 +1090,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			g.Cards = newGolpeadoState(len(g.ExtraPlayers))
 		}
 		g.Started = true
+		g.Wins = make([]int, len(g.ExtraPlayers))
 		s.startClockLocked(g)
 	case "game-action":
 		if !full || g.Result != "" {
@@ -1045,6 +1102,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, err.Error())
 			return
 		}
+		recordCardWin(g)
 		if g.Result == "" && g.Cards.TurnCount != turnsBefore {
 			s.startClockLocked(g) // turno nuevo: el reloj vuelve a empezar
 		}
@@ -1069,8 +1127,26 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "la partida sigue en juego")
 			return
 		}
-		if g.ExtraPlayers != nil {
-			fail(w, 409, "crea una nueva partida para jugar otra ronda")
+		if isCardGame(g) {
+			if req.Token != s.hostToken {
+				fail(w, 403, "solo el anfitrión puede iniciar otra ronda")
+				return
+			}
+			if len(g.ExtraPlayers) < 2 {
+				fail(w, 409, "se necesitan al menos 2 jugadores")
+				return
+			}
+			if g.GameType == "uno" {
+				g.Cards = newUnoState(len(g.ExtraPlayers))
+			} else {
+				g.Cards = newGolpeadoState(len(g.ExtraPlayers))
+			}
+			g.Result, g.Reason = "", ""
+			g.Round++
+			g.TurnStarted = time.Time{}
+			s.startClockLocked(g)
+			s.notify()
+			writeJSON(w, 200, map[string]any{"ok": true})
 			return
 		}
 		g.Rematch[me] = true
