@@ -463,7 +463,7 @@ func cardGameView(s *cardGameState, player int) map[string]any {
 		"kind": s.Kind, "turn": s.Turn, "direction": s.Direction, "counts": counts,
 		"discard": s.Discard, "drawn": s.Drawn, "opening": s.Opening,
 		"turnCount": s.TurnCount, "hitAllowed": s.HitAllowed, "melds": s.Melds,
-		"scores": s.Scores, "unoOwed": s.UnoOwed, "deckEmpty": deckEmpty(s), "lastDrawn": s.LastDrawn,
+		"scores": s.Scores, "unoOwed": s.UnoOwed, "deckEmpty": deckEmpty(s), "lastDrawn": s.LastDrawn, "deckCount": len(s.Deck),
 	}
 	if player >= 0 && player < len(s.Hands) {
 		view["hand"] = s.Hands[player]

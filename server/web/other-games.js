@@ -129,6 +129,8 @@
     $('home').textContent = `♞ Ajedrez en Red · ${names[gameType] || 'Juego'}`;
     $('barTop').classList.toggle('hidden', gameType !== 'checkers');
     $('barBottom').classList.toggle('hidden', gameType !== 'checkers');
+    const movesPanel = $('moves') && $('moves').closest('.panel');
+    if (movesPanel) movesPanel.classList.toggle('hidden', gameType !== 'checkers'); // solo Damas lista jugadas
     renderPlayers();
     if (gameType === 'checkers') { renderCheckers(); renderCheckersMoves(); }
     else if (view.started) renderCards();
@@ -286,6 +288,33 @@
       .catch(error => toast(error.message));
   }
 
+  let lastTopId = null;
+
+  function span(className, text) {
+    const node = document.createElement('span');
+    node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  // Dibuja una carta (UNO o naipe) con arte vectorial. Con { button: true } es un botón.
+  function buildCard(card, opts = {}) {
+    const kind = view.cards.kind;
+    const root = document.createElement(opts.button ? 'button' : 'div');
+    if (opts.button) root.type = 'button';
+    root.setAttribute('aria-label', cardLabel(card));
+    root.title = cardLabel(card);
+    root.className = `pcard ${kind}`;
+    root.innerHTML = kind === 'uno' ? CardArt.uno(card) : CardArt.playing(card);
+    return root;
+  }
+
+  function unoCanPlay(card, top, cards) {
+    if (cards.drawn) return card.id === cards.lastDrawn;
+    if (!top) return true;
+    return card.rank === 'wild' || card.rank === 'wild4' || card.color === top.color || card.rank === top.rank;
+  }
+
   function renderCards() {
     const board = $('board');
     board.className = 'board card-board';
@@ -295,46 +324,100 @@
       table = board.querySelector('.card-table');
     }
     const cards = view.cards;
+    const kind = cards.kind;
+    const myTurn = view.started && !view.result && view.you >= 0 && view.you === cards.turn;
     const piles = table.querySelector('.card-piles');
     piles.innerHTML = '';
     const discard = cards.discard || [];
     const top = discard[discard.length - 1];
-    const pile = document.createElement('div');
-    pile.className = 'playing-card pile-card ' + (top ? cardColor(top) : '');
-    pile.textContent = top ? cardLabel(top) : 'Sin descarte';
-    piles.appendChild(pile);
-    if (cards.kind === 'uno') {
-      const draw = document.createElement('button');
-      draw.type = 'button';
-      draw.className = 'draw-pile';
-      draw.textContent = 'Robar';
-      draw.disabled = !allPlayersJoined() || view.you !== cards.turn || !!view.result || cards.drawn || cards.deckEmpty;
-      draw.onclick = () => sendAction('draw');
-      piles.appendChild(draw);
-    } else {
-      const melds = table.querySelector('.melds');
-      melds.innerHTML = '';
+
+    // Mazo (se puede pulsar para robar)
+    const draw = document.createElement('button');
+    draw.type = 'button';
+    draw.className = `pcard back ${kind} draw-pile`;
+    draw.setAttribute('aria-label', 'Robar carta');
+    draw.title = 'Robar carta';
+    draw.innerHTML = CardArt.back(kind);
+    if (cards.deckCount != null) draw.append(span('back-count', String(cards.deckCount)));
+    const canDraw = myTurn && !cards.drawn && !cards.deckEmpty && !(cards.opening && view.you === 0);
+    draw.disabled = !canDraw;
+    draw.classList.toggle('active', canDraw);
+    draw.onclick = () => sendAction('draw');
+    piles.appendChild(draw);
+
+    // Descarte: las últimas cartas apiladas y ligeramente giradas
+    const stack = span('pile-stack');
+    const shown = discard.slice(-4);
+    shown.forEach((card, i) => {
+      const node = buildCard(card);
+      const depth = shown.length - 1 - i;
+      const jitter = ((card.id * 47) % 21) - 10; // giro estable por carta, entre -10° y 10°
+      node.classList.add('pile-layer');
+      node.style.zIndex = i;
+      node.style.transform = `translate(${depth ? jitter / 2 : 0}px, ${depth ? -depth * 2 : 0}px) rotate(${depth ? jitter : jitter / 3}deg)`;
+      if (!depth && card.id !== lastTopId) node.classList.add('drop');
+      stack.appendChild(node);
+    });
+    if (!shown.length) stack.appendChild(span('pile-empty', 'Descarte'));
+    lastTopId = top ? top.id : null;
+    piles.appendChild(stack);
+    if (kind === 'uno') {
+      const dir = span('dir-badge', cards.direction >= 0 ? '↻' : '↺');
+      dir.title = 'Sentido del juego';
+      piles.appendChild(dir);
+    }
+
+    // Combinaciones bajadas (Golpeado)
+    const melds = table.querySelector('.melds');
+    melds.innerHTML = '';
+    if (kind === 'golpeado') {
       (cards.melds || []).forEach((meld, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'meld-group' + (selectedMeld === index ? ' selected' : '');
         const owner = meld.owner >= 0 && view.players[meld.owner] ? view.players[meld.owner].name : 'Jugador que salió';
-        button.textContent = `${owner}: ${meld.cards.map(cardLabel).join(' · ')}`;
+        button.title = `${owner}: ${meld.cards.map(cardLabel).join(' · ')}`;
+        const row = span('meld-cards');
+        meld.cards.forEach(card => {
+          const mini = buildCard(card);
+          mini.classList.add('mini');
+          row.appendChild(mini);
+        });
+        button.append(span('meld-owner', owner), row);
         button.onclick = () => { selectedMeld = index; renderCards(); };
         melds.appendChild(button);
       });
     }
+
+    // Tu mano
     const hand = table.querySelector('.hand');
     hand.innerHTML = '';
-    (cards.hand || []).forEach(card => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'playing-card ' + cardColor(card) + (selectedCards.has(card.id) ? ' selected' : '');
-      button.textContent = cardLabel(card);
+    const mine = cards.hand || [];
+    const fan = mine.length > 5;
+    hand.classList.toggle('fan', fan);
+    if (fan) { // solape según el ancho disponible, para que quepan todas sin barra de desplazamiento
+      const cw = parseFloat(getComputedStyle(table).getPropertyValue('--cw')) || 84;
+      const avail = Math.max(220, (hand.clientWidth || 640) - 40);
+      const step = Math.min(cw * 0.64, (avail - cw) / Math.max(1, mine.length - 1));
+      hand.style.setProperty('--ml', `${Math.round(step - cw)}px`);
+    }
+    mine.forEach((card, index) => {
+      const button = buildCard(card, { button: true });
+      const offset = index - (mine.length - 1) / 2;
+      const step = Math.min(4.5, 44 / Math.max(1, mine.length - 1));
+      button.style.setProperty('--rot', `${fan ? offset * step : 0}deg`);
+      button.style.setProperty('--ty', `${fan ? Math.round(offset * offset * 1.1) : 0}px`);
+      button.style.zIndex = index + 1;
+      if (selectedCards.has(card.id)) button.classList.add('selected');
       button.disabled = view.you !== cards.turn || !!view.result ||
-        (cards.kind === 'uno' && cards.drawn && card.id !== cards.lastDrawn);
+        (kind === 'uno' && cards.drawn && card.id !== cards.lastDrawn);
+      if (kind === 'uno' && myTurn) {
+        const ok = unoCanPlay(card, top, cards);
+        button.classList.toggle('playable', ok);
+        button.classList.toggle('dim', !ok);
+      }
       button.onclick = () => {
-        if (cards.kind === 'uno') playUnoCard(card);
+        if (kind === 'uno') playUnoCard(card);
         else {
           selectedCards.has(card.id) ? selectedCards.delete(card.id) : selectedCards.add(card.id);
           renderCards();
@@ -364,12 +447,6 @@
     if (view.cards.kind === 'golpeado') return `${card.rank}${suitNames[card.color] || ''}`;
     const labels = { skip: 'Pierde turno', reverse: 'Reversa', draw2: '+2', wild: 'Comodín', wild4: '+4' };
     return `${labels[card.rank] || card.rank}${card.color ? ` ${colorNames[card.color]}` : ''}`;
-  }
-
-  function cardColor(card) {
-    return view.cards.kind === 'golpeado'
-      ? (card.color === 'hearts' || card.color === 'diamonds' ? 'red' : 'black')
-      : card.color || 'wild';
   }
 
   function renderStatus() {
@@ -453,6 +530,9 @@
     });
   }
   setInterval(tickClocks, 500);
+  window.addEventListener('resize', () => {
+    if (view && view.started && view.gameType !== 'checkers' && view.cards) renderCards();
+  });
 
   function tickTurnTimer() {
     const timer = document.querySelector('#status .turn-timer');
