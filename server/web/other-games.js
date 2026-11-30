@@ -384,6 +384,7 @@
           row.appendChild(mini);
         });
         button.append(span('meld-owner', owner), row);
+        button.dataset.meld = index;
         button.onclick = () => { selectedMeld = index; renderCards(); };
         melds.appendChild(button);
       });
@@ -392,7 +393,12 @@
     // Tu mano
     const hand = table.querySelector('.hand');
     hand.innerHTML = '';
-    const mine = cards.hand || [];
+    let mine = cards.hand || [];
+    { // orden personal de la mano (se cambia arrastrando)
+      const pos = id => { const i = handOrder.indexOf(id); return i < 0 ? 1e6 : i; };
+      mine = mine.map((c, i) => [c, i]).sort((a, b) => pos(a[0].id) - pos(b[0].id) || a[1] - b[1]).map(x => x[0]);
+      handOrder = mine.map(c => c.id);
+    }
     const fan = mine.length > 5;
     hand.classList.toggle('fan', fan);
     if (fan) { // solape según el ancho disponible, para que quepan todas sin barra de desplazamiento
@@ -409,14 +415,19 @@
       button.style.setProperty('--ty', `${fan ? Math.round(offset * offset * 1.1) : 0}px`);
       button.style.zIndex = index + 1;
       if (selectedCards.has(card.id)) button.classList.add('selected');
-      button.disabled = view.you !== cards.turn || !!view.result ||
+      const notMine = view.you !== cards.turn || !!view.result ||
         (kind === 'uno' && cards.drawn && card.id !== cards.lastDrawn);
+      button.classList.toggle('waiting', notMine); // sigue siendo arrastrable para ordenar
       if (kind === 'uno' && myTurn) {
         const ok = unoCanPlay(card, top, cards);
         button.classList.toggle('playable', ok);
         button.classList.toggle('dim', !ok);
       }
+      button.dataset.id = card.id;
+      button.classList.add('draggable');
+      button.addEventListener('pointerdown', event => startDrag(event, card));
       button.onclick = () => {
+        if (justDragged || notMine) return;
         if (kind === 'uno') playUnoCard(card);
         else {
           selectedCards.has(card.id) ? selectedCards.delete(card.id) : selectedCards.add(card.id);
@@ -425,6 +436,112 @@
       };
       hand.appendChild(button);
     });
+  }
+
+  // Arrastrar cartas (Golpeado): a otra carta = ordenar; al descarte = descartar;
+  // a una combinación = enchufar; a la zona de combinaciones = bajar.
+  let handOrder = [], justDragged = false, drag = null;
+
+  function dropTarget(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    const cardEl = el.closest('.hand .pcard');
+    if (cardEl) return { type: 'card', el: cardEl };
+    const meldEl = el.closest('.meld-group');
+    if (meldEl) return { type: 'meld', index: Number(meldEl.dataset.meld), el: meldEl };
+    if (el.closest('.pile-stack')) return { type: 'discard', el: el.closest('.pile-stack') };
+    if (el.closest('.melds')) return { type: 'melds', el: el.closest('.melds') };
+    return null;
+  }
+
+  function startDrag(event, card) {
+    if (event.button > 0 || view.result) return;
+    drag = { card, x: event.clientX, y: event.clientY, active: false, ghost: null, hover: null };
+    document.addEventListener('pointermove', moveDrag);
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
+  }
+
+  function moveDrag(event) {
+    if (!drag) return;
+    if (!drag.active) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) return;
+      drag.active = true;
+      const group = selectedCards.has(drag.card.id) ? [...selectedCards] : [drag.card.id];
+      drag.ids = group;
+      const src = document.querySelector(`.hand .pcard[data-id="${drag.card.id}"]`);
+      const ghost = buildCard(drag.card);
+      ghost.classList.add('drag-ghost');
+      if (src) ghost.style.setProperty('--w', src.offsetWidth + 'px');
+      if (group.length > 1) ghost.append(span('drag-count', String(group.length)));
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+      document.body.classList.add('dragging-cards', 'drag-' + view.cards.kind);
+      group.forEach(id => {
+        const n = document.querySelector(`.hand .pcard[data-id="${id}"]`);
+        if (n) n.classList.add('drag-source');
+      });
+    }
+    drag.ghost.style.left = event.clientX + 'px';
+    drag.ghost.style.top = event.clientY + 'px';
+    drag.ghost.style.display = 'none';
+    const target = dropTarget(event.clientX, event.clientY);
+    drag.ghost.style.display = '';
+    if (drag.hover) drag.hover.classList.remove('drop-hover');
+    drag.hover = target && !(target.type === 'card' && drag.ids.includes(Number(target.el.dataset.id))) ? target.el : null;
+    if (drag.hover) drag.hover.classList.add('drop-hover');
+    event.preventDefault();
+  }
+
+  function endDrag(event) {
+    document.removeEventListener('pointermove', moveDrag);
+    document.removeEventListener('pointerup', endDrag);
+    document.removeEventListener('pointercancel', endDrag);
+    const d = drag;
+    drag = null;
+    if (!d || !d.active) return;
+    d.ghost.style.display = 'none';
+    const target = event.type === 'pointerup' ? dropTarget(event.clientX, event.clientY) : null;
+    d.ghost.remove();
+    if (d.hover) d.hover.classList.remove('drop-hover');
+    document.body.classList.remove('dragging-cards', 'drag-uno', 'drag-golpeado');
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 0);
+    if (target) applyDrop(d, target, event.clientX);
+    renderCards();
+  }
+
+  function applyDrop(d, target, x) {
+    const ids = d.ids;
+    if (target.type === 'card') {
+      const targetId = Number(target.el.dataset.id);
+      if (ids.includes(targetId)) return;
+      const rect = target.el.getBoundingClientRect();
+      const after = x > rect.left + rect.width / 2;
+      const moved = handOrder.filter(id => ids.includes(id));
+      const rest = handOrder.filter(id => !ids.includes(id));
+      const at = rest.indexOf(targetId) + (after ? 1 : 0);
+      rest.splice(at, 0, ...moved);
+      handOrder = rest;
+    } else if (target.type === 'discard' && view.cards.kind === 'uno') {
+      if (ids.length !== 1) return;
+      playUnoCard(d.card);
+    } else if (target.type === 'discard') {
+      if (ids.length !== 1) { toast('Para descartar arrastra una sola carta.'); return; }
+      selectedCards.clear();
+      sendAction('discard', { card: ids[0] });
+    } else if (view.cards.kind !== 'golpeado') {
+      return;
+    } else if (target.type === 'meld') {
+      selectedMeld = target.index;
+      selectedCards = new Set(ids);
+      sendAction('attach', { cards: ids, meldIndex: target.index });
+      selectedCards.clear();
+    } else if (target.type === 'melds') {
+      selectedCards = new Set(ids);
+      sendAction('meld', { cards: ids });
+      selectedCards.clear();
+    }
   }
 
   async function playUnoCard(card) {
