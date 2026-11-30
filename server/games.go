@@ -135,6 +135,23 @@ func makeCheckersMove(g *Game, player, from, to int) error {
 	return nil
 }
 
+// checkerSquare da el nombre de una casilla de Damas (a1 abajo a la izquierda).
+func checkerSquare(i int) string { return fmt.Sprintf("%c%d", 'a'+i%8, 8-i/8) }
+
+// recordCheckersMove anota la jugada en g.Moves. Una captura múltiple del mismo
+// jugador se agrega a la misma anotación (c3xe5xg7).
+func recordCheckersMove(g *Game, from, to int, continuesChain bool) {
+	sep := "-"
+	if abs(to/8-from/8) == 2 {
+		sep = "x"
+	}
+	if continuesChain && len(g.Moves) > 0 {
+		g.Moves[len(g.Moves)-1] += sep + checkerSquare(to)
+		return
+	}
+	g.Moves = append(g.Moves, checkerSquare(from)+sep+checkerSquare(to))
+}
+
 func checkersCapturesFrom(s *checkersState, player, from int) []checkersMove {
 	moves := checkerMoves(s, player, from)
 	out := make([]checkersMove, 0, len(moves))

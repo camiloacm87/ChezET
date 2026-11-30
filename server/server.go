@@ -941,10 +941,12 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.GameType == "checkers" {
 			turnBefore := g.Checkers.Turn
+			continuesChain := g.Checkers.ChainFrom >= 0
 			if err := makeCheckersMove(g, me, req.From, req.To); err != nil {
 				fail(w, 409, err.Error())
 				return
 			}
+			recordCheckersMove(g, req.From, req.To, continuesChain)
 			if g.Checkers.Turn != turnBefore || g.Result != "" { // una captura múltiple no cambia el reloj
 				if !g.TurnStarted.IsZero() {
 					available := g.TimeLimit

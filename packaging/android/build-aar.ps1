@@ -5,6 +5,10 @@ $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $androidDir  = (Resolve-Path $PSScriptRoot).Path
 $libsDir     = Join-Path $androidDir "app\libs"
 
+# Go y gomobile escriben progreso por stderr; en PowerShell 5.1 eso no debe tratarse como error.
+# Los fallos reales se detectan con $LASTEXITCODE.
+$ErrorActionPreference = "Continue"
+
 # ── 1. Localizar go.exe ───────────────────────────────────────────────────────
 if ($Go -eq "") {
     # Buscar go en rutas habituales si no está en el PATH
@@ -35,6 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar gomobile." }
 $gopath = (& $Go env GOPATH).Trim()
 $gomobile = Join-Path $gopath "bin\gomobile.exe"
 if (-not (Test-Path $gomobile)) { throw "gomobile no encontrado en $gomobile" }
+$env:Path += ";" + (Join-Path $gopath "bin")  # gomobile necesita encontrar gobind
 
 # ── 3. Inicializar gomobile (descarga las libs de Android) ───────────────────
 Write-Host "`n[2/4] Inicializando gomobile (descarga Android libs)..."
@@ -56,10 +61,10 @@ $androidGoMod = Join-Path $androidDir "gomod"
 if (Test-Path $androidGoMod) {
     Set-Location $androidGoMod
     & $Go mod tidy
-    & $gomobile bind -target=android -javapkg=com.chezred.go .
+    & $gomobile bind -target=android -androidapi 26 "-javapkg=com.chezred.go" -o server.aar .
 } else {
     # Fallback: compilar desde la raíz con tag android para excluir deps de escritorio
-    & $gomobile bind -target=android -javapkg=com.chezred.go -tags android ./server
+    & $gomobile bind -target=android -androidapi 26 "-javapkg=com.chezred.go" -tags android ./server
 }
 if ($LASTEXITCODE -ne 0) { throw "No se pudo generar server.aar." }
 

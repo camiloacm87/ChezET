@@ -1,10 +1,10 @@
 Ajedrez en Red - Android 14+
 
-El APK se genera automaticamente con GitHub Actions desde:
-.github/workflows/build-android.yml
+El APK se genera automaticamente con GitHub Actions (.github/workflows/build.yml) en cada push
+a main, y reemplaza al anterior en esta carpeta.
 
 Archivo esperado:
-AjedrezEnRed.apk
+AjedrezEnRed<version>.apk  (la version sale del archivo VERSION)
 
 Instalacion:
 1. Copia el APK al telefono.

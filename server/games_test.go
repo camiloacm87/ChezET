@@ -145,3 +145,14 @@ func TestCheckersClockExpiryAwardsOpponent(t *testing.T) {
 		t.Fatalf("resultado = %q (%s)", g.Result, g.Reason)
 	}
 }
+
+func TestRecordCheckersMoveNotation(t *testing.T) {
+	g := &Game{}
+	recordCheckersMove(g, 44, 35, false) // c3 → d4 (fila 5 col 4 = e3?) solo verifica el formato
+	recordCheckersMove(g, 17, 26, false)
+	recordCheckersMove(g, 40, 26, false) // captura
+	recordCheckersMove(g, 26, 8, true)   // continuación de la misma captura
+	if len(g.Moves) != 3 || g.Moves[0] != "e3-d4" || g.Moves[1] != "b6-c5" || g.Moves[2] != "a3xc5xa7" {
+		t.Fatalf("jugadas = %v", g.Moves)
+	}
+}

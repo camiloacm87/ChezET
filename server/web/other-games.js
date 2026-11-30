@@ -4,7 +4,7 @@
   const suitNames = { hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠' };
   const colorNames = { red: 'Rojo', yellow: 'Amarillo', green: 'Verde', blue: 'Azul' };
   let info, token = '', source, view, selected = -1, selectedCards = new Set(), selectedMeld = -1;
-  let viewAt = 0;
+  let viewAt = 0, userFlip = false;
   let chatCount = -1, resultDismissed = false, ended = false, unoDeclared = false;
 
   async function api(path, body) {
@@ -130,7 +130,7 @@
     $('barTop').classList.toggle('hidden', gameType !== 'checkers');
     $('barBottom').classList.toggle('hidden', gameType !== 'checkers');
     renderPlayers();
-    if (gameType === 'checkers') renderCheckers();
+    if (gameType === 'checkers') { renderCheckers(); renderCheckersMoves(); }
     else if (view.started) renderCards();
     renderStatus();
     renderTurnTimer();
@@ -143,9 +143,9 @@
   function renderPlayers() {
     const players = view.players || [];
     if (view.gameType === 'checkers') {
-      const top = view.you === 1 ? 0 : 1;
-      renderCheckersBar($('barTop'), top);
-      renderCheckersBar($('barBottom'), view.you < 0 ? 0 : view.you);
+      const bottom = checkersFlipped() ? 1 : 0;
+      renderCheckersBar($('barTop'), 1 - bottom);
+      renderCheckersBar($('barBottom'), bottom);
       return;
     }
     const board = $('board');
@@ -162,6 +162,43 @@
       list.appendChild(item);
     });
     board.appendChild(list);
+  }
+
+  // El anfitrión con negras ve el tablero desde su lado; "Girar tablero" lo invierte.
+  function checkersFlipped() { return (view.you === 1) !== userFlip; }
+
+  const squareIndex = name => (8 - Number(name[1])) * 8 + (name.charCodeAt(0) - 97);
+
+  function lastCheckersSquares() {
+    const set = new Set();
+    const last = (view.moves || [])[(view.moves || []).length - 1];
+    if (last) (last.match(/[a-h][1-8]/g) || []).forEach(name => set.add(squareIndex(name)));
+    return set;
+  }
+
+  function renderCheckersMoves() {
+    const box = $('moves');
+    if (!box) return;
+    const moves = view.moves || [];
+    if (!moves.length) {
+      box.innerHTML = '<span class="empty">Aún no hay jugadas.</span>';
+      return;
+    }
+    const text = move => move.replace(/-/g, ' a ').replace(/x/g, ' x ');
+    const table = document.createElement('table');
+    for (let i = 0; i < moves.length; i += 2) {
+      const row = table.insertRow();
+      row.insertCell().textContent = `${i / 2 + 1}.`;
+      row.cells[0].className = 'n';
+      [i, i + 1].forEach(j => {
+        const cell = row.insertCell();
+        cell.textContent = moves[j] ? text(moves[j]) : '';
+        if (j === moves.length - 1) cell.className = 'cur';
+      });
+    }
+    box.innerHTML = '';
+    box.appendChild(table);
+    box.scrollTop = box.scrollHeight;
   }
 
   function renderCheckersBar(el, index) {
@@ -181,8 +218,12 @@
     board.className = 'board checkers-board';
     board.innerHTML = '';
     const cells = view.checkers.board;
-    for (let row = 0; row < 8; row++) {
-      for (let col = 0; col < 8; col++) {
+    const flip = checkersFlipped();
+    const lastSquares = lastCheckersSquares();
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const row = flip ? 7 - r : r;
+        const col = flip ? 7 - c : c;
         const index = row * 8 + col;
         const cell = document.createElement('button');
         cell.type = 'button';
@@ -196,6 +237,7 @@
           cell.appendChild(man);
         }
         if (selected === index) cell.classList.add('selected');
+        if (lastSquares.has(index)) cell.classList.add('last');
         board.appendChild(cell);
       }
     }
@@ -439,6 +481,9 @@
       const mine = view.rematch[view.you], theirs = view.rematch[1 - view.you];
       addButton(box, mine ? 'Esperando al rival…' : theirs ? 'Aceptar revancha' : 'Revancha',
         '', () => api('/api/action', { token, type: 'rematch' }).catch(error => toast(error.message)), mine);
+    }
+    if (view.gameType === 'checkers') {
+      addButton(box, 'Girar tablero', 'secondary', () => { userFlip = !userFlip; render(); });
     }
     addButton(box, 'Salir de la partida', 'secondary', leave);
     if (view.you >= 0 && !view.result && (view.gameType === 'checkers' ? false : !view.started)) {

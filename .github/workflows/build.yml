@@ -1,7 +1,7 @@
-# Compila automáticamente la app de Windows y la de Mac en los servidores de GitHub.
+# Compila automáticamente las apps de Windows, Mac, Linux y Android en los servidores de GitHub.
 #  - En cada push: los archivos quedan en la pestaña "Actions" → la ejecución → "Artifacts".
 #  - Al subir una etiqueta de versión (p. ej. v1.2.0): además se publica una Release con
-#    AjedrezEnRed.exe, AjedrezEnRed-Mac.zip y AjedrezEnRed-Linux.tar.gz para descargar sin iniciar sesión.
+#    AjedrezEnRed.exe, AjedrezEnRed-Mac.zip, AjedrezEnRed-Linux.tar.gz y AjedrezEnRed.apk para descargar sin iniciar sesión.
 #      git tag v1.2.0
 #      git push origin v1.2.0
 name: Compilar apps
@@ -9,6 +9,8 @@ name: Compilar apps
 on:
   push:
     branches: [main]
+    # Si solo cambian los ejecutables o los textos, no hace falta recompilar.
+    paths-ignore: ['Ejecutables/**', '**.md']
     tags: ['v*']
   workflow_dispatch:
 
@@ -56,9 +58,90 @@ jobs:
           name: AjedrezEnRed-Linux
           path: Ejecutables/Linux/AjedrezEnRed-Linux.tar.gz
 
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: SDK y NDK de Android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Generar server.aar (gomobile)
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          mkdir -p packaging/android/app/libs
+          cd packaging/android/gomod
+          go mod tidy
+          gomobile bind -target=android -androidapi 26 -javapkg=com.chezred.go -o ../app/libs/server.aar .
+      - name: Compilar APK
+        working-directory: packaging/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Renombrar APK
+        run: |
+          mkdir -p Ejecutables/Android
+          cp packaging/android/app/build/outputs/apk/debug/app-debug.apk Ejecutables/Android/AjedrezEnRed.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AjedrezEnRed-Android
+          path: Ejecutables/Android/AjedrezEnRed.apk
+
+  publicar:
+    # En cada push a main: reemplaza los ejecutables de la carpeta Ejecutables/ por los recién
+    # compilados, con la versión del archivo VERSION en el nombre (p. ej. AjedrezEnRed1.1.exe),
+    # y los guarda en el repositorio con un commit automático.
+    if: github.ref == 'refs/heads/main'
+    needs: [mac, windows, linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publicar-ejecutables
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          path: descargas
+          merge-multiple: true
+      - name: Reemplazar ejecutables anteriores
+        run: |
+          V=$(head -n1 VERSION | tr -d '[:space:]')
+          echo "V=$V" >> "$GITHUB_ENV"
+          mkdir -p Ejecutables/Windows Ejecutables/Mac Ejecutables/Linux Ejecutables/Android
+          rm -f Ejecutables/Windows/*.exe Ejecutables/Windows/*.exe~ Ejecutables/Mac/*.zip
+          rm -f Ejecutables/Linux/*.tar.gz Ejecutables/Android/*.apk
+          cp descargas/AjedrezEnRed.exe          "Ejecutables/Windows/AjedrezEnRed${V}.exe"
+          cp descargas/AjedrezEnRed-Mac.zip      "Ejecutables/Mac/AjedrezEnRed${V}-Mac.zip"
+          cp descargas/AjedrezEnRed-Linux.tar.gz "Ejecutables/Linux/AjedrezEnRed${V}-Linux.tar.gz"
+          cp descargas/AjedrezEnRed.apk          "Ejecutables/Android/AjedrezEnRed${V}.apk"
+          ls -R Ejecutables
+      - name: Guardar en el repositorio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A Ejecutables
+          if git diff --cached --quiet; then echo "Sin cambios"; exit 0; fi
+          git commit -m "Ejecutables v${V} [skip ci]"
+          git pull --rebase origin main
+          git push origin main
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, windows, linux]
+    needs: [mac, windows, linux, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -73,18 +156,20 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cat > notas.md <<'EOF'
-          ## ♞ Ajedrez en Red
+          ## ♞ Juegos en Red
 
-          Ajedrez para dos jugadores por la red local del trabajo.
+          Ajedrez, Damas, UNO y Golpeado para jugar por la red local. Sin instalación, sin internet y sin servidores externos.
 
           | Sistema | Descarga |
           |---|---|
           | **Windows 10/11** | `AjedrezEnRed.exe` — doble clic para jugar. Si aparece SmartScreen: *Más información → Ejecutar de todas formas*. |
           | **macOS 12+** (Intel y Apple Silicon) | `AjedrezEnRed-Mac.zip` — descomprimir, arrastrar *Ajedrez en Red* a Aplicaciones y la primera vez abrir con clic derecho → *Abrir* (macOS 15+: Ajustes del Sistema → Privacidad y seguridad → *Abrir igualmente*). |
           | **Linux** (64 bits) | `AjedrezEnRed-Linux.tar.gz` — descomprimir y ejecutar `./instalar.sh` (o `./AjedrezEnRed`). Ver `LEEME.txt`. |
+          | **Android 8+** | `AjedrezEnRed.apk` — copiar al teléfono y permitir instalar apps de orígenes desconocidos. Es un APK de depuración. |
 
-          **Cómo jugar:** los dos abren la app, uno pulsa *Crear partida* y el otro *Unirse*.
+          **Cómo jugar:** uno abre la app, elige el juego y pulsa *Crear partida*; los demás pulsan *Unirse*.
+          En UNO y Golpeado el anfitrión inicia la partida cuando haya 2 o más jugadores.
           La primera vez, permite el acceso a la red cuando el sistema lo pregunte.
           EOF
-          gh release create "$TAG" descargas/AjedrezEnRed.exe descargas/AjedrezEnRed-Mac.zip descargas/AjedrezEnRed-Linux.tar.gz \
+          gh release create "$TAG" descargas/AjedrezEnRed.exe descargas/AjedrezEnRed-Mac.zip descargas/AjedrezEnRed-Linux.tar.gz descargas/AjedrezEnRed.apk \
             --repo "$GITHUB_REPOSITORY" --title "Ajedrez en Red $TAG" --notes-file notas.md

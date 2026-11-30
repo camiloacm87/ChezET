@@ -13,7 +13,11 @@ $androidDir  = (Resolve-Path $PSScriptRoot).Path
 
 # ── Configurar entorno ────────────────────────────────────────────────────────
 $env:ANDROID_HOME     = "$env:LOCALAPPDATA\Android\Sdk"
-$env:JAVA_HOME        = "C:\Program Files\Android\Android Studio\jbr"
+# Gradle 8.11 no admite Java 24+ (el JDK de Android Studio ya es el 25): se prefiere un JDK 17-23 instalado.
+$jdk = Get-ChildItem "C:\Program Files\Java", "C:\Program Files\Eclipse Adoptium", "C:\Program Files\Microsoft" -Directory -ErrorAction SilentlyContinue |
+       Where-Object { $_.Name -match '^(jdk|jdk-|microsoft-)?(17|21)([.\-]|$)' -and (Test-Path "$($_.FullName)\bin\java.exe") } |
+       Sort-Object Name | Select-Object -Last 1
+$env:JAVA_HOME        = if ($jdk) { $jdk.FullName } else { "C:\Program Files\Android\Android Studio\jbr" }
 $env:ANDROID_NDK_HOME = (Get-ChildItem "$env:ANDROID_HOME\ndk" -ErrorAction SilentlyContinue |
                           Sort-Object Name | Select-Object -Last 1).FullName
 

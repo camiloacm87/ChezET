@@ -9,10 +9,14 @@ y también en **[Releases](https://github.com/camiloacm87/ChezET/releases/latest
 
 | Sistema | Archivo |
 |---|---|
-| **Windows 10/11** | [`Ejecutables/Windows/AjedrezEnRed.exe`](Ejecutables/Windows/AjedrezEnRed.exe) — app con ventana propia e icono |
-| **macOS 12+** (Intel y Apple Silicon) | [`Ejecutables/Mac/AjedrezEnRed-Mac.zip`](Ejecutables/Mac/AjedrezEnRed-Mac.zip) — contiene *Ajedrez en Red.app* |
-| **Linux** (64 bits) | [`Ejecutables/Linux/AjedrezEnRed-Linux.tar.gz`](Ejecutables/Linux/AjedrezEnRed-Linux.tar.gz) — descomprimir y ejecutar `./instalar.sh` |
-| Android | (próximamente) — ver [ANDROID.md](ANDROID.md) |
+| **Windows 10/11** | carpeta [`Ejecutables/Windows`](Ejecutables/Windows) → `AjedrezEnRed<versión>.exe` — app con ventana propia e icono |
+| **macOS 12+** (Intel y Apple Silicon) | carpeta [`Ejecutables/Mac`](Ejecutables/Mac) → `AjedrezEnRed<versión>-Mac.zip` — contiene *Ajedrez en Red.app* |
+| **Linux** (64 bits) | carpeta [`Ejecutables/Linux`](Ejecutables/Linux) → `AjedrezEnRed<versión>-Linux.tar.gz` — descomprimir y ejecutar `./instalar.sh` |
+| **Android 8+** | carpeta [`Ejecutables/Android`](Ejecutables/Android) → `AjedrezEnRed<versión>.apk` — ver [ANDROID.md](ANDROID.md) |
+
+Cada carpeta contiene solo la última versión. El número de versión (p. ej. `1.1`) sale del archivo [`VERSION`](VERSION):
+al hacer `git push` a `main`, GitHub compila todo y reemplaza los archivos de `Ejecutables/` automáticamente
+(sube el número en `VERSION` cuando quieras publicar una versión nueva).
 
 Para descargar un archivo desde la carpeta: ábrelo y pulsa el botón de descarga (⤓) de la derecha.
 
