@@ -240,6 +240,7 @@
     $('resultMessage').textContent = won ? '¡Victoria! 🎉🎊' : lost ? 'Loser 😢😞' : outcome.reason || 'La partida ha terminado.';
     $('resultEmoji').textContent = won ? '🏆' : lost ? '😢' : winner < 0 ? '🤝' : '♟';
 
+    if (window.OtherGames) OtherGames.renderRanking(view, winner, act);
     const confetti = $('resultConfetti');
     confetti.innerHTML = '';
     if (won) {

@@ -811,35 +811,38 @@
     api('/api/action', { token, type: 'chat', text }).catch(error => toast(error.message));
   }
 
-  // Golpeado/UNO: lista de ganadores (rondas ganadas) y estado de la revancha.
-  function renderCardRanking(winner) {
+  // Lista de ganadores (partidas ganadas) y estado de la revancha, para todos los juegos.
+  // Se usa también desde game.js (Ajedrez), por eso recibe la vista y la acción.
+  function renderRanking(v, winner, doAct) {
     const list = $('resultList'), info = $('resultRematchInfo'), btn = $('resultRematch');
-    const card = view.gameType === 'uno' || view.gameType === 'golpeado';
-    [list, info, btn].forEach(el => el.classList.toggle('hidden', !card));
-    if (!card) return;
+    [info, btn].forEach(el => el.classList.remove('hidden'));
+    const cardGame = v.gameType === 'uno' || v.gameType === 'golpeado';
     // Un renglón por ganador (aunque gane varias veces): nombre y juegos ganados.
-    const rows = view.players.map((p, i) => ({ name: p.name || `Jugador ${i + 1}`, wins: (view.wins || [])[i] || 0, i }))
+    const rows = v.players.map((p, i) => ({ name: p.name || `Jugador ${i + 1}`, wins: (v.wins || [])[i] || 0, i }))
       .filter(r => r.wins > 0).sort((a, b) => b.wins - a.wins);
     list.innerHTML = '';
     list.classList.toggle('hidden', !rows.length);
     rows.forEach(r => {
       const li = document.createElement('li');
       if (r.i === winner) li.className = 'round-winner';
-      li.textContent = `${r.name}${r.i === view.you ? ' (tú)' : ''} · 🏆 ${r.wins}`;
+      li.textContent = `${r.name}${r.i === v.you ? ' (tú)' : ''} · 🏆 ${r.wins}`;
       list.appendChild(li);
     });
-    const votes = view.rematchVotes || [];
-    const wanting = view.players.filter((p, i) => i === 0 || votes[i]).map(p => p.name);
+    const votes = (cardGame ? v.rematchVotes : v.rematch) || [];
+    const wanting = v.players.filter((p, i) => (cardGame && i === 0) || votes[i]).map(p => p.name);
     info.textContent = `Quieren revancha: ${wanting.join(', ') || 'nadie'}`;
-    if (view.you < 0) { btn.classList.add('hidden'); return; }
-    if (view.you === 0) {
+    if (v.you < 0) { btn.classList.add('hidden'); return; }
+    btn.onclick = () => doAct('rematch');
+    if (cardGame && v.you === 0) {
       btn.textContent = 'Jugar otra ronda';
-      btn.disabled = view.players.length < 2;
-      btn.onclick = () => act('rematch');
+      btn.disabled = v.players.length < 2;
+    } else if (cardGame) {
+      btn.textContent = votes[v.you] ? 'Revancha pedida ✓' : 'Quiero revancha';
+      btn.disabled = !!votes[v.you];
     } else {
-      btn.textContent = votes[view.you] ? 'Revancha pedida ✓' : 'Quiero revancha';
-      btn.disabled = !!votes[view.you];
-      btn.onclick = () => act('rematch');
+      const mine = votes[v.you], theirs = votes[1 - v.you];
+      btn.textContent = mine ? 'Esperando al rival…' : theirs ? 'Aceptar revancha' : 'Revancha';
+      btn.disabled = !!mine;
     }
   }
 
@@ -855,7 +858,7 @@
     $('resultTitle').textContent = won ? '¡Ganaste!' : lost ? '¡Usted perdió!' : winner < 0 ? '¡Tablas!' : 'Partida finalizada';
     $('resultEmoji').textContent = won ? '🏆' : lost ? '😢' : '🤝';
     $('resultMessage').textContent = won ? '¡Victoria! 🎉🎊' : lost ? 'Loser 😢😞' : view.reason || 'La partida terminó.';
-    renderCardRanking(winner);
+    renderRanking(view, winner, act);
     $('resultConfetti').innerHTML = '';
     if (won) {
       const colors = ['#ffcc33', '#ff5c7a', '#53d6c5', '#8d79ff', '#7bd66f', '#ff914d'];
@@ -885,5 +888,5 @@
     if (back) location.href = back;
   }
 
-  window.OtherGames = { init };
+  window.OtherGames = { init, renderRanking };
 })();

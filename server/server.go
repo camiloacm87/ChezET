@@ -50,6 +50,7 @@ type Player struct {
 	Name   string
 	Token  string
 	Online int
+	Wins   int // Ajedrez/Damas: partidas ganadas en rondas anteriores (se suman al terminar cada revancha)
 }
 
 type ChatMsg struct {
@@ -840,6 +841,39 @@ func (s *Server) removeWaitingPlayer(token string) {
 			return
 		}
 	}
+}
+
+// resultWinnerSeat devuelve el asiento ganador del resultado actual (-1 si no hay).
+func resultWinnerSeat(g *Game) int {
+	switch g.Result {
+	case "1-0":
+		return 0
+	case "0-1":
+		return 1
+	}
+	var w int
+	if _, err := fmt.Sscanf(g.Result, "winner:%d", &w); err == nil {
+		return w
+	}
+	return -1
+}
+
+// winsView: partidas ganadas por jugador. En Ajedrez/Damas se suman las rondas
+// anteriores (guardadas en el jugador, que cambia de color en cada revancha) y la actual.
+func winsView(g *Game) []int {
+	if isCardGame(g) {
+		return g.Wins
+	}
+	out := make([]int, 2)
+	for i, p := range g.Players {
+		if p != nil {
+			out[i] = p.Wins
+		}
+	}
+	if w := resultWinnerSeat(g); w == 0 || w == 1 {
+		out[w]++
+	}
+	return out
 }
 
 // cardRematchList devuelve, por jugador, si pidió otra ronda (el anfitrión cuenta siempre).

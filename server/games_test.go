@@ -504,3 +504,18 @@ func TestOrderMeld(t *testing.T) {
 		t.Fatalf("As bajo: %q", got)
 	}
 }
+
+func TestTwoPlayerWinsAccumulateAcrossRematches(t *testing.T) {
+	g := &Game{Players: [2]*Player{{Name: "A", Wins: 2}, {Name: "B"}}, Result: "0-1"}
+	if w := winsView(g); w[0] != 2 || w[1] != 1 {
+		t.Fatalf("ajedrez: %v", w)
+	}
+	g.Result = "winner:0"
+	if w := winsView(g); w[0] != 3 || w[1] != 0 {
+		t.Fatalf("damas: %v", w)
+	}
+	g.Result = "1/2-1/2"
+	if w := winsView(g); w[0] != 2 || w[1] != 0 {
+		t.Fatalf("tablas no suman: %v", w)
+	}
+}
