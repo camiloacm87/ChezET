@@ -1310,6 +1310,19 @@ func (s *Server) listenBeacons(conn *net.UDPConn) {
 
 func broadcastAddrs() []net.IP {
 	out := []net.IP{net.IPv4bcast}
+	// En Android net.Interfaces() no devuelve nada (Android 11+): se deduce el
+	// broadcast de la subred (/24) a partir de las IPs que informa la app.
+	_, androidIPs := localIPs()
+	androidNetworkMu.RLock()
+	hasAndroid := androidPrimaryIP != "" || len(androidIPList) > 0
+	androidNetworkMu.RUnlock()
+	if hasAndroid {
+		for _, s := range androidIPs {
+			if ip4 := net.ParseIP(s).To4(); ip4 != nil {
+				out = append(out, net.IPv4(ip4[0], ip4[1], ip4[2], 255))
+			}
+		}
+	}
 	ifs, _ := net.Interfaces()
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagBroadcast == 0 {
