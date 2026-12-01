@@ -447,3 +447,60 @@ func TestCheckersViewListsLegalMoves(t *testing.T) {
 		t.Fatalf("jugadas legales de apertura = %d, esperadas 7", len(legal))
 	}
 }
+
+func TestGolpeadoTakeDiscardMeld(t *testing.T) {
+	c := func(id int, rank, suit string) card { return card{ID: id, Color: suit, Rank: rank} }
+	mk := func() (*Game, *cardGameState) {
+		s := &cardGameState{Kind: "golpeado", Turn: 0, Direction: 1, UnoOwed: -1,
+			Hands: [][]card{
+				{c(1, "2", "clubs"), c(2, "A", "clubs"), c(3, "K", "clubs"), c(4, "Q", "clubs"), c(5, "J", "clubs"), c(6, "A", "diamonds")},
+				{c(9, "3", "hearts")}},
+			Discard: []card{c(8, "10", "clubs")}, Deck: []card{c(10, "4", "hearts")}}
+		return &Game{Cards: s}, s
+	}
+	g, s := mk()
+	if err := makeCardAction(g, 0, "take-meld", 0, "", []int{2, 3, 4, 5}, 0, false); err != nil {
+		t.Fatalf("10-J-Q-K-A de tréboles debe poder robarse del descarte: %v", err)
+	}
+	if len(s.Melds) != 1 || len(s.Melds[0].Cards) != 5 || len(s.Discard) != 0 || len(s.Hands[0]) != 2 || !s.Drawn {
+		t.Fatalf("estado inesperado: melds=%v descarte=%v mano=%v", s.Melds, s.Discard, s.Hands[0])
+	}
+	g, _ = mk()
+	if err := makeCardAction(g, 0, "take-meld", 0, "", []int{1, 6}, 0, false); err == nil {
+		t.Fatal("una combinación inválida debe rechazarse")
+	}
+}
+
+func TestGolpeadoTakeDiscardWithTwoCards(t *testing.T) {
+	c := func(id int, rank, suit string) card { return card{ID: id, Color: suit, Rank: rank} }
+	mk := func() *Game {
+		return &Game{Cards: &cardGameState{Kind: "golpeado", Turn: 0, Direction: 1, UnoOwed: -1,
+			Hands: [][]card{
+				{c(1, "2", "clubs"), c(2, "A", "clubs"), c(3, "K", "clubs"), c(4, "Q", "clubs"), c(5, "J", "clubs")},
+				{c(9, "3", "hearts")}},
+			Discard: []card{c(8, "10", "clubs")}}}
+	}
+	if err := makeCardAction(mk(), 0, "take-meld", 0, "", []int{4, 5}, 0, false); err != nil {
+		t.Fatalf("J+Q con el 10♣ debe poder bajarse: %v", err)
+	}
+	if err := makeCardAction(mk(), 0, "take-meld", 0, "", []int{3, 4}, 0, false); err == nil {
+		t.Fatal("Q+K con el 10♣ no es escalera (falta la J)")
+	}
+}
+
+func TestOrderMeld(t *testing.T) {
+	c := func(id int, rank string) card { return card{ID: id, Color: "clubs", Rank: rank} }
+	ranks := func(cs []card) string {
+		s := ""
+		for _, x := range cs {
+			s += x.Rank + " "
+		}
+		return s
+	}
+	if got := ranks(orderMeld([]card{c(1, "J"), c(2, "A"), c(3, "10"), c(4, "K"), c(5, "Q")})); got != "10 J Q K A " {
+		t.Fatalf("As alto: %q", got)
+	}
+	if got := ranks(orderMeld([]card{c(1, "3"), c(2, "A"), c(3, "2")})); got != "A 2 3 " {
+		t.Fatalf("As bajo: %q", got)
+	}
+}

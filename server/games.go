@@ -637,7 +637,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 			if !validMeld(cards) {
 				return errors.New("con la carta del descarte no formas una tercia o escalera válida")
 			}
-			s.Melds = append(s.Melds, meld{Owner: player, Cards: cards})
+			s.Melds = append(s.Melds, meld{Owner: player, Cards: orderMeld(cards)})
 		} else {
 			if meldIndex < 0 || meldIndex >= len(s.Melds) {
 				return errors.New("selecciona una combinación para enchufar")
@@ -646,7 +646,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 			if !validMeld(combined) {
 				return errors.New("esas cartas no completan la combinación")
 			}
-			s.Melds[meldIndex].Cards = combined
+			s.Melds[meldIndex].Cards = orderMeld(combined)
 		}
 		s.Discard = s.Discard[:len(s.Discard)-1]
 		s.Hands[player] = rest
@@ -685,7 +685,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 			return errors.New("deja al menos una carta para descartar")
 		}
 		s.Hands[player] = rest
-		s.Melds = append(s.Melds, meld{Owner: player, Cards: cards})
+		s.Melds = append(s.Melds, meld{Owner: player, Cards: orderMeld(cards)})
 	case "attach":
 		if (!s.Drawn && !deckEmpty(s)) || meldIndex < 0 || meldIndex >= len(s.Melds) || len(ids) == 0 {
 			return errors.New("selecciona una combinación y cartas para enchufar")
@@ -702,7 +702,7 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 			return errors.New("deja al menos una carta para descartar")
 		}
 		s.Hands[player] = rest
-		s.Melds[meldIndex].Cards = combined
+		s.Melds[meldIndex].Cards = orderMeld(combined)
 	case "hit":
 		if !s.HitAllowed || s.Drawn {
 			return errors.New("solo puedes golpear al inicio de tu turno después de la primera vuelta")
@@ -871,6 +871,32 @@ func validMeld(cards []card) bool {
 		return consecutive(ranks)
 	}
 	return false
+}
+
+// orderMeld ordena una escalera de menor a mayor (el As va al inicio o al final
+// según cómo cierre la escalera); las tercias quedan como están.
+func orderMeld(cards []card) []card {
+	out := append([]card(nil), cards...)
+	val := func(c card, aceHigh bool) int {
+		n, _ := golpeadoRank(c.Rank)
+		if n == 1 && aceHigh {
+			return 14
+		}
+		return n
+	}
+	for _, c := range out[1:] {
+		if c.Rank == out[0].Rank {
+			return out // tercia: todas del mismo valor
+		}
+	}
+	aceHigh := false
+	for _, c := range out {
+		if c.Rank == "K" {
+			aceHigh = true // …Q-K-A: el As va al final
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return val(out[i], aceHigh) < val(out[j], aceHigh) })
+	return out
 }
 
 func consecutive(ranks []int) bool {

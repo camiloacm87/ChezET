@@ -359,6 +359,18 @@
       stack.appendChild(node);
     });
     if (!shown.length) stack.appendChild(span('pile-empty', 'Descarte'));
+    if (kind === 'golpeado' && myTurn && !cards.drawn && !(cards.opening && view.you === 0) && shown.length) {
+      stack.title = 'Selecciona en tu mano las cartas que combinan con esta y pulsa aquí para robarla';
+      stack.style.cursor = 'pointer';
+      stack.onclick = () => {
+        if (justDragged) return;
+        if (!selectedCards.size) { toast('Primero selecciona las cartas de tu mano que combinan con la del descarte.'); return; }
+        const ids = [...selectedCards];
+        if (selectedMeld >= 0) sendAction('take-attach', { cards: ids, meldIndex: selectedMeld });
+        else sendAction('take-meld', { cards: ids });
+        selectedCards.clear();
+      };
+    }
     lastTopId = top ? top.id : null;
     piles.appendChild(stack);
     if (kind === 'uno') {
@@ -399,7 +411,7 @@
       mine = mine.map((c, i) => [c, i]).sort((a, b) => pos(a[0].id) - pos(b[0].id) || a[1] - b[1]).map(x => x[0]);
       handOrder = mine.map(c => c.id);
     }
-    const fan = mine.length > 5;
+    const fan = kind === 'golpeado' ? mine.length > 1 : mine.length > 5; // Golpeado: siempre en abanico, aunque queden pocas cartas
     hand.classList.toggle('fan', fan);
     if (fan) { // solape según el ancho disponible, para que quepan todas sin barra de desplazamiento
       const cw = parseFloat(getComputedStyle(table).getPropertyValue('--cw')) || 84;
@@ -799,6 +811,38 @@
     api('/api/action', { token, type: 'chat', text }).catch(error => toast(error.message));
   }
 
+  // Golpeado/UNO: lista de ganadores (rondas ganadas) y estado de la revancha.
+  function renderCardRanking(winner) {
+    const list = $('resultList'), info = $('resultRematchInfo'), btn = $('resultRematch');
+    const card = view.gameType === 'uno' || view.gameType === 'golpeado';
+    [list, info, btn].forEach(el => el.classList.toggle('hidden', !card));
+    if (!card) return;
+    // Un renglón por ganador (aunque gane varias veces): nombre y juegos ganados.
+    const rows = view.players.map((p, i) => ({ name: p.name || `Jugador ${i + 1}`, wins: (view.wins || [])[i] || 0, i }))
+      .filter(r => r.wins > 0).sort((a, b) => b.wins - a.wins);
+    list.innerHTML = '';
+    list.classList.toggle('hidden', !rows.length);
+    rows.forEach(r => {
+      const li = document.createElement('li');
+      if (r.i === winner) li.className = 'round-winner';
+      li.textContent = `${r.name}${r.i === view.you ? ' (tú)' : ''} · 🏆 ${r.wins}`;
+      list.appendChild(li);
+    });
+    const votes = view.rematchVotes || [];
+    const wanting = view.players.filter((p, i) => i === 0 || votes[i]).map(p => p.name);
+    info.textContent = `Quieren revancha: ${wanting.join(', ') || 'nadie'}`;
+    if (view.you < 0) { btn.classList.add('hidden'); return; }
+    if (view.you === 0) {
+      btn.textContent = 'Jugar otra ronda';
+      btn.disabled = view.players.length < 2;
+      btn.onclick = () => act('rematch');
+    } else {
+      btn.textContent = votes[view.you] ? 'Revancha pedida ✓' : 'Quiero revancha';
+      btn.disabled = !!votes[view.you];
+      btn.onclick = () => act('rematch');
+    }
+  }
+
   function renderResult() {
     const overlay = $('resultOverlay');
     if (!view.result || resultDismissed) {
@@ -811,6 +855,7 @@
     $('resultTitle').textContent = won ? '¡Ganaste!' : lost ? '¡Usted perdió!' : winner < 0 ? '¡Tablas!' : 'Partida finalizada';
     $('resultEmoji').textContent = won ? '🏆' : lost ? '😢' : '🤝';
     $('resultMessage').textContent = won ? '¡Victoria! 🎉🎊' : lost ? 'Loser 😢😞' : view.reason || 'La partida terminó.';
+    renderCardRanking(winner);
     $('resultConfetti').innerHTML = '';
     if (won) {
       const colors = ['#ffcc33', '#ff5c7a', '#53d6c5', '#8d79ff', '#7bd66f', '#ff914d'];

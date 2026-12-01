@@ -76,6 +76,7 @@ type Game struct {
 	Cards        *cardGameState
 	DrawOffer    int // -1 ninguna, si no el color que ofrece
 	Rematch      [2]bool
+	CardRematch  map[int]bool // UNO/Golpeado: jugadores que piden otra ronda
 	Chat         []ChatMsg
 	TimeMode     string
 	TimeLimit    time.Duration
@@ -448,23 +449,24 @@ func (s *Server) viewJSON(token string) []byte {
 		chat = []ChatMsg{}
 	}
 	state := map[string]any{
-		"gameId":      g.ID,
-		"round":       g.Round,
-		"gameType":    g.GameType,
-		"you":         s.seatOf(token),
-		"players":     players,
-		"started":     playersReady(g),
-		"wins":        g.Wins,
-		"maxPlayers":  g.PlayerLimit,
-		"moves":       moves,
-		"result":      g.Result,
-		"reason":      g.Reason,
-		"drawOffer":   g.DrawOffer,
-		"rematch":     g.Rematch,
-		"chat":        chat,
-		"timeMode":    g.TimeMode,
-		"timeLimitMs": g.TimeLimit.Milliseconds(),
-		"clocks":      s.clockView(g),
+		"gameId":       g.ID,
+		"round":        g.Round,
+		"gameType":     g.GameType,
+		"you":          s.seatOf(token),
+		"players":      players,
+		"started":      playersReady(g),
+		"wins":         g.Wins,
+		"maxPlayers":   g.PlayerLimit,
+		"moves":        moves,
+		"result":       g.Result,
+		"reason":       g.Reason,
+		"drawOffer":    g.DrawOffer,
+		"rematch":      g.Rematch,
+		"rematchVotes": cardRematchList(g, len(seats)),
+		"chat":         chat,
+		"timeMode":     g.TimeMode,
+		"timeLimitMs":  g.TimeLimit.Milliseconds(),
+		"clocks":       s.clockView(g),
 	}
 	if g.Checkers != nil {
 		state["checkers"] = checkersView(g.Checkers)
@@ -838,6 +840,15 @@ func (s *Server) removeWaitingPlayer(token string) {
 			return
 		}
 	}
+}
+
+// cardRematchList devuelve, por jugador, si pidió otra ronda (el anfitrión cuenta siempre).
+func cardRematchList(g *Game, n int) []bool {
+	out := make([]bool, n)
+	for i := range out {
+		out[i] = g.CardRematch[i]
+	}
+	return out
 }
 
 // recordCardWin suma una ronda ganada cuando la ronda acaba de terminar con ganador.

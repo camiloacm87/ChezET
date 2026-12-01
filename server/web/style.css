@@ -491,3 +491,9 @@ body.dragging-cards.drag-golpeado .card-table .melds { min-height: 90px; border:
 body.dragging-cards.drag-golpeado .card-table .melds:empty::before { content: "Suelta aquí para bajar combinación"; color: rgba(255,255,255,.7); font-size: 13px; align-self: center; }
 .drop-hover { outline: 3px solid #ffe05a; outline-offset: 3px; background-color: rgba(255,224,90,.15); }
 .hand .pcard.drop-hover { transform: translateY(calc(var(--ty, 0px) - 10px)) rotate(var(--rot, 0deg)); }
+
+.result-list { list-style: none; margin: 12px 0 4px; padding: 0; text-align: left; }
+.result-list li { padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.06); margin: 4px 0; font-size: 15px; }
+.result-list li.round-winner { background: rgba(255,224,90,.18); font-weight: 700; }
+.result-rematch { font-size: 13px; opacity: .8; margin: 6px 0 10px; }
+.result-list.hidden, .result-rematch.hidden, #resultRematch.hidden { display: none; }
