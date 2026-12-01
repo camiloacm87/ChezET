@@ -615,6 +615,42 @@ func makeGolpeadoAction(g *Game, s *cardGameState, player int, action string, ca
 		}
 		s.Hands[player] = append(s.Hands[player], c)
 		s.Drawn = true
+	case "take-meld", "take-attach":
+		// Robar la carta de arriba del descarte: solo vale si se usa de inmediato
+		// en una combinación nueva o enchufada a una ya bajada.
+		if s.Drawn || (s.Opening && player == 0) {
+			return errors.New("no puedes robar ahora")
+		}
+		if len(s.Discard) == 0 {
+			return errors.New("el descarte está vacío")
+		}
+		top := s.Discard[len(s.Discard)-1]
+		cards, rest, ok := selectCards(s.Hands[player], ids)
+		if !ok || len(cards) == 0 {
+			return errors.New("selecciona las cartas de tu mano que irán con la del descarte")
+		}
+		if len(rest) == 0 {
+			return errors.New("deja al menos una carta para descartar")
+		}
+		cards = append(cards, top)
+		if action == "take-meld" {
+			if !validMeld(cards) {
+				return errors.New("con la carta del descarte no formas una tercia o escalera válida")
+			}
+			s.Melds = append(s.Melds, meld{Owner: player, Cards: cards})
+		} else {
+			if meldIndex < 0 || meldIndex >= len(s.Melds) {
+				return errors.New("selecciona una combinación para enchufar")
+			}
+			combined := append(append([]card(nil), s.Melds[meldIndex].Cards...), cards...)
+			if !validMeld(combined) {
+				return errors.New("esas cartas no completan la combinación")
+			}
+			s.Melds[meldIndex].Cards = combined
+		}
+		s.Discard = s.Discard[:len(s.Discard)-1]
+		s.Hands[player] = rest
+		s.Drawn = true
 	case "discard":
 		if s.Opening && player == 0 {
 			idx := findCard(s.Hands[player], cardID)

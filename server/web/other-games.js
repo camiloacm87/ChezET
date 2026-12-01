@@ -675,6 +675,16 @@
       } else {
         const mustDraw = !cards.drawn && !cards.deckEmpty;
         if (mustDraw) addButton(box, 'Robar carta', '', () => sendAction('draw'));
+        if (!cards.drawn && (cards.discard || []).length) {
+          addButton(box, 'Robar descarte y bajar', 'secondary', () => {
+            sendAction('take-meld', { cards: [...selectedCards] });
+            selectedCards.clear();
+          });
+          addButton(box, 'Robar descarte y enchufar', 'secondary', () => {
+            sendAction('take-attach', { cards: [...selectedCards], meldIndex: selectedMeld });
+            selectedCards.clear();
+          });
+        }
         if (!cards.drawn && cards.hitAllowed) addButton(box, '¡Golpeo!', 'danger', () => sendAction('hit'));
         if (!mustDraw && cards.deckEmpty && !cards.drawn) {
           addButton(box, 'Sin cartas para robar', 'secondary', () => {}, true);
